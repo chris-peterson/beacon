@@ -64,7 +64,7 @@ names a 2.x install still running beside it.
 The dashboard's pop-out is now the tab stack: the small always-on-top window
 holds every session the dashboard shows, in the same order, each drawn the way
 Claude Code draws its status panel above the prompt: the mode's bar in its
-color, the project, branch, and task with `[ ↖ github ]` and `[ code ↗ ]`, and
+color, the project, branch, and task with `[ code . ]` and `[ web → ]`, and
 the change requests and issues underneath. It no longer starts with only the
 waiting sessions and grows as others show activity. Each tile adds the
 session's activity dot, its age, and `[ go ]` to raise its window, and each
