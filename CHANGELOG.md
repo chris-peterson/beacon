@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Release mode automatically clears
+
+A session left `release` mode only when someone ran `beacon resume`, so a
+finished release kept its 🚀, its ribbon, and `releasing` in the footer.
+beacon now leaves the mode once anchor announces the published release. The
+release's link stays on the status lines, struck through as `released 🚀`.
+
 ### beacon's lines move above the prompt, and the status bar and status line go (breaking)
 
 beacon 3.0 draws one panel in Claude Code's band above the prompt, in every

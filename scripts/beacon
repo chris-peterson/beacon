@@ -1402,6 +1402,11 @@ ANNOUNCED_ARTIFACT_KEYS = ("cr.merged", "issue.created", "release.created")
 # issue is open by definition — a merge is the one that has to be recorded.
 ANNOUNCED_DELIVERING_KEYS = ("cr.merged",)
 
+# The announced keys that end the phase a mode declares (HOOK-13a): the exit
+# HOOK-13's skill subscription enters from. A published release is the release
+# flow's last fact, and the deliverable it records keeps the link on the row.
+ANNOUNCED_MODE_EXITS = {"release.created": "release"}
+
 # tack's session lifecycle: which route this session is working (WIP-02), and
 # what its work closed with. These carry identity, not content — the route slug
 # and the tack ids — because everything the sessions view renders about a tack
@@ -1547,8 +1552,18 @@ def _read_announcements(payload: dict) -> None:
         _record_announced_cr(payload, announced_cr)
     for key, body in produced:
         _record_announced_artifact(key, body)
+    _leave_announced_mode(key for key, _ in produced)
     if announced_cr is not None or produced:
         _spawn_links_refresh()
+
+
+def _leave_announced_mode(keys) -> None:
+    """HOOK-13a: leave the mode an announced artifact ends, when the session
+    still holds it. Leaving a mode drops its note with it (RES-07); a mode the
+    session has since moved to is not this phase's to clear."""
+    held = read_mode()[0]
+    if any(ANNOUNCED_MODE_EXITS.get(key) == held for key in keys):
+        write_mode(DEV_MODE)
 
 
 def _carries_release(response) -> bool:

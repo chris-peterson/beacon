@@ -9838,6 +9838,37 @@ class AnnouncedArtifacts(BeaconTest):
         self.assertEqual(self._refs(), ["v2.9.2"])
         self.assertEqual(self._delivered(), ["v2.9.2"])
 
+    # --- a published release ends the release phase (HOOK-13a) -------------
+
+    def test_a_published_release_leaves_release_mode(self):
+        self.beacon.write_mode("release", "cutting v2.9.2")
+        self._observe(self._line("release.created", uri=self.RELEASE, tag="v2.9.2"))
+        self.assertEqual(self.beacon.read_mode(), (self.beacon.DEV_MODE, ""))
+        self.assertEqual(self._delivered(), ["v2.9.2"])
+
+    def test_a_published_release_leaves_another_mode_alone(self):
+        self.beacon.write_mode("retro", "what went sideways")
+        self._observe(self._line("release.created", uri=self.RELEASE))
+        self.assertEqual(self.beacon.read_mode(), ("retro", "what went sideways"))
+
+    def test_other_artifacts_leave_release_mode_alone(self):
+        self.beacon.write_mode("release")
+        self._observe(self._line("cr.merged", uri=self.CR),
+                      self._line("issue.created", uri=self.ISSUE))
+        self.assertEqual(self.beacon.read_mode()[0], "release")
+
+    def test_a_release_without_a_uri_leaves_release_mode_alone(self):
+        self.beacon.write_mode("release")
+        self._observe(self._line("release.created", tag="v2.9.2"))
+        self.assertEqual(self.beacon.read_mode()[0], "release")
+
+    def test_a_switched_off_release_leaves_release_mode_alone(self):
+        self.beacon.write_mode("release")
+        with mock.patch.object(self.beacon, "_switched_off",
+                               return_value={"anchor.release-created"}):
+            self._observe(self._line("release.created", uri=self.RELEASE))
+        self.assertEqual(self.beacon.read_mode()[0], "release")
+
     def test_a_merge_delivers_a_cr_already_on_the_row(self):
         self._touch("#88", self.CR)
         self.assertEqual(self._delivered(), [])
