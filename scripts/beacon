@@ -3894,12 +3894,17 @@ def _clip(text: str, width: int) -> str:
 
 def cmd_pick(args):
     """FOCUS-06: a full-screen, filterable list of every session, in the
-    terminal it runs in. `--json` prints the same list for the band's
-    `/beacon switch` (FOCUS-08), less the session asking."""
+    terminal it runs in. `--json` prints the same list for `/beacon switch`'s
+    pane (FOCUS-08), less the session asking: each row's two lines as the
+    terminal picker draws them, and the fields its filter reads."""
     if getattr(args, "json", False):
         here = session_hash()
-        print(json.dumps([{"hash": s["hash"], "label": _pick_label(s), "color_state": s.get("color_state")}
-                          for s in _pick_sessions() if s["hash"] != here]))
+        print(json.dumps([{
+            "hash": s["hash"], "label": _pick_label(s), "color_state": s.get("color_state"),
+            "glyph": _pick_glyph(s), "project": s.get("project"), "branch": s.get("branch"),
+            "task": s.get("task"), "note": (s.get("mode") or {}).get("note"),
+            "detail": _first_line(_pick_detail(s)), "age": _glance_age(s.get("age_seconds")),
+        } for s in _pick_sessions() if s["hash"] != here]))
         return
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         sys.exit("beacon pick needs an interactive terminal; use `beacon wip` in a pipe")
@@ -8965,6 +8970,18 @@ def _doctor_checks() -> list[dict]:
             f"{CLAUDE_SETTINGS} still runs `beacon statusline` in its statusLine, which "
             "repeats the status panel's lines — run `beacon install` to remove it")
 
+    # FOCUS-09: the chords that open the switcher from Claude Code's prompt.
+    _, owners, problem = _switch_key_owners(CLAUDE_KEYBINDINGS)
+    bound = [k for k in SWITCH_KEYS if owners.get(k) == SWITCH_ACTION]
+    if problem:
+        add("Claude Code", "switcher keys", _DOCTOR_WARN, problem)
+    elif bound:
+        add("Claude Code", "switcher keys", _DOCTOR_OK, f"{' or '.join(bound)} opens the session switcher")
+    else:
+        add("Claude Code", "switcher keys", _DOCTOR_WARN,
+            f"no chord in {CLAUDE_KEYBINDINGS} runs /beacon — run `/beacon:install-beacon` to bind "
+            f"{' and '.join(SWITCH_KEYS)}, or type /beacon")
+
     return checks
 
 
@@ -9065,6 +9082,63 @@ def _retire_statusline(settings: Path | None = None) -> None:
     print(f"  ✓ removed beacon's statusLine from {settings}; the status panel draws its lines")
 
 
+CLAUDE_KEYBINDINGS = Path.home() / ".claude" / "keybindings.json"
+# FOCUS-09: the chords that run `/beacon` from Claude Code's prompt, which opens
+# the switcher's pane (FOCUS-08). ⌘K reaches Claude Code where the terminal
+# reports the Command key: iTerm2 does once `beacon layout` binds it (the same
+# binding the shell's ⌘K rides). The Ctrl chord reaches it in any terminal.
+SWITCH_ACTION = "command:beacon"
+SWITCH_KEYS = ("cmd+k", "ctrl+x s")
+
+
+def _switch_key_owners(keybindings: Path) -> tuple[dict, dict[str, str], str | None]:
+    """Claude Code's keybindings.json, what each of SWITCH_KEYS is bound to in
+    its `Chat` context (absent when unbound), and why the file can't be edited
+    safely. A missing file reads as empty, since writing creates it."""
+    data, problem = _read_claude_settings(keybindings)
+    if problem:
+        return {}, {}, problem
+    blocks = data.get("bindings", [])
+    if not isinstance(blocks, list):
+        return {}, {}, f"{keybindings} has a `bindings` that isn't a list — leaving it alone"
+    owners: dict[str, str] = {}
+    for block in blocks:
+        if isinstance(block, dict) and block.get("context") == "Chat" and isinstance(block.get("bindings"), dict):
+            for key, action in block["bindings"].items():
+                if key.lower() in SWITCH_KEYS:
+                    owners[key.lower()] = action if isinstance(action, str) else json.dumps(action)
+    return data, owners, None
+
+
+def _install_switch_keys(keybindings: Path | None = None) -> None:
+    """FOCUS-09: bind SWITCH_KEYS to `/beacon` in Claude Code's keybindings,
+    merged into what the file holds. A chord the user bound to anything else
+    (`null` included, which unbinds it) is theirs and stays."""
+    keybindings = keybindings or CLAUDE_KEYBINDINGS
+    data, owners, problem = _switch_key_owners(keybindings)
+    if problem:
+        print(_color("33", f"  ! {problem}"))
+        return
+    taken = {k: a for k, a in owners.items() if a != SWITCH_ACTION}
+    missing = [k for k in SWITCH_KEYS if k not in owners]
+    if missing:
+        blocks = data.setdefault("bindings", [])
+        chat = next((b for b in blocks if isinstance(b, dict) and b.get("context") == "Chat"
+                     and isinstance(b.get("bindings"), dict)), None)
+        if chat is None:
+            chat = {"context": "Chat", "bindings": {}}
+            blocks.append(chat)
+        for key in missing:
+            chat["bindings"][key] = SWITCH_ACTION
+        _mkdir_private(keybindings.parent)
+        keybindings.write_text(json.dumps(data, indent=2) + "\n")
+    bound = [k for k in SWITCH_KEYS if k not in taken]
+    if bound:
+        print(f"  ✓ {' or '.join(bound)} at the prompt opens the session switcher ({keybindings})")
+    for key, action in taken.items():
+        print(_color("33", f"  ! {key} is bound to {action} in {keybindings}, so beacon left it"))
+
+
 def _claude_status_env(settings: Path) -> tuple[object, str | None]:
     """The value `env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE` holds in Claude Code's
     settings (None when unset), or why the settings can't be read for it."""
@@ -9154,9 +9228,10 @@ def cmd_install(_args):
     print()
 
     # Terminal-agnostic: the status panel draws in any terminal Claude Code runs in.
-    step("Claude Code status line")
+    step("Claude Code status panel and switcher keys")
     _retire_statusline()
     print("  ✓ the status panel draws beacon's lines above the prompt")
+    _install_switch_keys()
     print()
 
     if not iterm:

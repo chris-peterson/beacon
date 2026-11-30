@@ -5495,6 +5495,7 @@ class InstallGating(unittest.TestCase):
             "_install_cli_wrapper": Path("/tmp/beacon"),
             "_install_completions": None,
             "_retire_statusline": None,
+            "_install_switch_keys": None,
             "_install_shell_source": None,
             "_service_install": True,
             "_restart_installed_service": None,
@@ -5531,7 +5532,7 @@ class InstallGating(unittest.TestCase):
 
     _ITERM_STEPS = ("_install_shell_source", "install_dynamic_profile", "_sync_claude_status")
     _ALWAYS_STEPS = ("_install_cli_wrapper", "_restart_installed_service",
-                     "_install_completions", "_retire_statusline")
+                     "_install_completions", "_retire_statusline", "_install_switch_keys")
 
     def test_dashboard_only_skips_iterm_steps(self):
         with mock.patch.object(self.beacon, "_is_iterm_installed", return_value=False):
@@ -5725,6 +5726,73 @@ class LayoutRestartOffer(BeaconTest):
     def test_without_iterm2_nothing_runs(self):
         out, calls = self._offer(installed=False)
         self.assertEqual((out, calls), ("", []))
+
+
+class SwitchKeys(unittest.TestCase):
+    """FOCUS-09: install binds SWITCH_KEYS to `/beacon` in Claude Code's
+    keybindings, merged into what the file holds. A chord the user bound to
+    anything else is theirs and stays."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.beacon = _load_beacon(self.tmp)
+        self.addCleanup(self._tmp.cleanup)
+        self.file = self.tmp / "claude" / "keybindings.json"
+
+    def _install(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.beacon._install_switch_keys(self.file)
+        return buf.getvalue()
+
+    def _chat(self):
+        blocks = json.loads(self.file.read_text())["bindings"]
+        return next(b["bindings"] for b in blocks if b["context"] == "Chat")
+
+    def test_a_missing_file_is_created_with_both_chords(self):
+        out = self._install()
+        self.assertEqual(self._chat(), {"cmd+k": "command:beacon", "ctrl+x s": "command:beacon"})
+        self.assertIn("cmd+k or ctrl+x s", out)
+
+    def test_the_users_own_bindings_are_kept(self):
+        self.file.parent.mkdir()
+        self.file.write_text(json.dumps({"bindings": [
+            {"context": "Global", "bindings": {"ctrl+t": "app:toggleTodos"}},
+            {"context": "Chat", "bindings": {"ctrl+e": "chat:externalEditor"}}]}))
+        self._install()
+        blocks = json.loads(self.file.read_text())["bindings"]
+        self.assertEqual(blocks[0], {"context": "Global", "bindings": {"ctrl+t": "app:toggleTodos"}})
+        self.assertEqual(self._chat(), {"ctrl+e": "chat:externalEditor",
+                                        "cmd+k": "command:beacon", "ctrl+x s": "command:beacon"})
+
+    def test_a_chord_bound_to_something_else_stays_theirs(self):
+        self.file.parent.mkdir()
+        self.file.write_text(json.dumps({"bindings": [
+            {"context": "Chat", "bindings": {"cmd+k": "chat:clearScreen"}}]}))
+        out = self._install()
+        self.assertEqual(self._chat(), {"cmd+k": "chat:clearScreen", "ctrl+x s": "command:beacon"})
+        self.assertIn("cmd+k is bound to chat:clearScreen", out)
+
+    def test_a_chord_unbound_with_null_stays_unbound(self):
+        self.file.parent.mkdir()
+        self.file.write_text(json.dumps({"bindings": [
+            {"context": "Chat", "bindings": {"cmd+k": None}}]}))
+        self._install()
+        self.assertIsNone(self._chat()["cmd+k"])
+
+    def test_a_repeat_writes_nothing_new(self):
+        self._install()
+        before = self.file.read_text()
+        self._install()
+        self.assertEqual(self.file.read_text(), before)
+
+    def test_an_unreadable_file_is_left_alone(self):
+        self.file.parent.mkdir()
+        self.file.write_text("{not json")
+        out = self._install()
+        self.assertEqual(self.file.read_text(), "{not json")
+        self.assertIn("leaving it alone", out)
 
 
 class StatuslineRetirement(unittest.TestCase):

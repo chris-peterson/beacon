@@ -6,8 +6,19 @@ const SESSION: SessionStartInput = { surface: 'terminal', isInteractive: true, c
 const ESC = '\x1b'
 // Styled as beacon's status lines style a CR: STATUSLINE_CR_SGR on the ref, STATUSLINE_TITLE_SGR on its title.
 const STATUSLINE = `⏸ back after standup · ${ESC}[1;37m${ESC}]8;;https://example.com/acme/pull/7${ESC}\\!7${ESC}[22;2;37m Fix the widget${ESC}]8;;${ESC}\\${ESC}[0m\n`
-const PICKER = JSON.stringify([{ hash: 'bbbbbbbbbbbbbbbb', label: 'other: docs (needs you)', color_state: 'blocked' }])
+const PICKER = JSON.stringify([
+  { hash: 'bbbbbbbbbbbbbbbb', label: 'other: docs (needs you)', color_state: 'blocked', glyph: '❓', project: 'other', branch: 'main', task: 'docs', note: null, detail: 'asked you a question', age: '<1 min' },
+  { hash: 'cccccccccccccccc', label: 'widgets (idle)', color_state: 'idle', glyph: '', project: 'widgets', branch: 'retry-loop', task: null, note: 'back after lunch', detail: 'pause · back after lunch', age: '~2 hr' },
+])
 const HEAD = JSON.stringify({ project: 'acme', branch: 'fix-widget', task: 'widgets', mode: null, color_state: 'idle', anchor_cwd: '/src/acme/packages/widget', branch_sync: '↑2', branch_slot: 'diverged', branch_url: 'https://github.com/acme/acme/tree/fix-widget', forge: 'github', code_label: 'code' })
+
+const PANE: RenderInput<'Pane', 'terminal'> = {
+  component: 'Pane',
+  surface: 'terminal',
+  requestId: 'beacon-pick',
+  plugin: 'beacon',
+  props: { title: 'beacon', isFocused: true, bodyColumns: 72, placement: 'dock' },
+} as RenderInput<'Pane', 'terminal'>
 
 const BAND: RenderInput<'AbovePrompt', 'terminal'> = {
   component: 'AbovePrompt',
@@ -51,7 +62,7 @@ const ok = (stdout: string): Reply => ({ exitCode: 0, stdout, stderr: '', isStdo
 
 /** The engine and the beacon CLI beneath the hooks module, in memory. */
 function worldOf(on: On, { head = HEAD, statusline = STATUSLINE } = {}) {
-  const world = { runs: [] as string[][], commands: [] as string[], toasts: [] as string[] }
+  const world = { runs: [] as string[][], commands: [] as string[], toasts: [] as string[], panes: [] as string[] }
   mock.clock(on)
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/plugins/beacon', CLAUDE_CODE_SESSION_ID: SESSION_ID } }))
   on('session.root', () => ({ value: '/src/acme' }))
@@ -76,6 +87,14 @@ function worldOf(on: On, { head = HEAD, statusline = STATUSLINE } = {}) {
     return { value: undefined }
   })
   on('ui.invalidate', () => ({ value: undefined }))
+  on('ui.open', ($, e) => {
+    world.panes.push(e.id)
+    return { value: { isPlaced: true } }
+  })
+  on('ui.close', ($, e) => {
+    world.panes = world.panes.filter(id => id !== e.id)
+    return { value: undefined }
+  })
   return world
 }
 
@@ -188,16 +207,40 @@ describe('status panel', () => {
     expect(propsOf(drawn, ' Fix the widget')).toMatchObject({ dimColor: true, color: '#f8f8f2' })
   })
 
-  test('FOCUS-08: /beacon switch lists the other sessions in the band, and a pick raises one', async ($, on) => {
+  test('FOCUS-08: /beacon opens the other sessions in a focused pane, and a pick raises one and closes it', async ($, on) => {
     const world = worldOf(on)
     await started($)
-    const { text } = await $.command.run(commandOf('switch'))
-    expect(text).toContain('pick a session')
-    const ui = await $.ui.mount({ ...BAND, plugin: 'beacon' })
-    expect((await ui.find({ key: 'pk-bbbbbbbbbbbbbbbb' }))?.text).toContain('other: docs (needs you)')
+    const { text } = await $.command.run(commandOf())
+    expect(text ?? '').toBe('')
+    expect(world.panes).toEqual(['beacon-pick'])
+    const drawn = textOf(await $.ui.render(PANE))
+    expect(drawn).toContain('❓ other')
+    expect(drawn).toContain('asked you a question')
+    expect(drawn).toContain('widgets')
+    const ui = await $.ui.mount({ ...PANE, plugin: 'beacon' })
     await ui.press({ key: 'pk-bbbbbbbbbbbbbbbb' })
     expect(ran(world.runs, 'focus', 'bbbbbbbbbbbbbbbb')).toBe(true)
-    expect(textOf(await $.ui.render(BAND))).not.toContain('other: docs')
+    expect(world.panes).toEqual([])
+  })
+
+  test('FOCUS-08: typing in the pane narrows the list, and Enter raises the first match', async ($, on) => {
+    const world = worldOf(on)
+    await started($)
+    await $.command.run(commandOf('switch'))
+    const ui = await $.ui.mount({ ...PANE, plugin: 'beacon' })
+    await ui.input({ key: 'pk-filter', text: 'lunch', kind: 'change' })
+    const drawn = textOf(await $.ui.render(PANE))
+    expect(drawn).toContain('widgets')
+    expect(drawn).not.toContain('other')
+    await ui.input({ key: 'pk-filter', text: 'lunch' })
+    expect(ran(world.runs, 'focus', 'cccccccccccccccc')).toBe(true)
+  })
+
+  test('FOCUS-08: the switcher leaves the band as it was', async ($, on) => {
+    worldOf(on)
+    await started($)
+    await $.command.run(commandOf('switch'))
+    expect(textOf(await $.ui.render(BAND))).not.toContain('other')
   })
 
   test('STATUS-06: the band reads no other session', async ($, on) => {
