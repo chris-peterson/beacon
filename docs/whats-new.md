@@ -2,6 +2,8 @@
 
 beacon 3.0 moves what it shows about a session out of iTerm2 and into Claude Code itself. Through 2.x, the session's lines lived in Claude Code's status line row and an iTerm2 status bar, and a declared mode repainted the whole pane. In 3.0 both live in one panel above the prompt, which Claude Code draws in any terminal. iTerm2 keeps the tab: its color, its two-line label, and the mode's glyph.
 
+So beacon no longer asks you to run iTerm2. The panel, the modes, the sessions view, the tab stack, and `beacon pick` work the same in Ghostty, WezTerm, VS Code's terminal, or anything else that runs Claude Code. [What still needs iTerm2](#what-still-needs-iterm2) is short.
+
 Coming from 2.x? [Migrating from 2.x](#migrating-from-2x) lists what to do, which for most installs is running `/beacon:install-beacon` once.
 
 ## The status panel
@@ -18,7 +20,7 @@ A mode you declare (`pause`, `release`, `done`) now opens the panel with a bar i
 
 ![A paused session's panel: the purple bar reading "paused · waiting on design review before the toggle lands" with "type to resume" at its right, above what the session delivered and the change request it has open.](images/statusline-paused.png)
 
-**`release`**: a release is underway. It stays until you leave it.
+**`release`**: a release is underway. The release skill sets it, and it clears once the release is published; the release's link stays on the panel.
 
 ![A releasing session's panel: the navy bar reading "releasing · cutting v3.1.0: waiting on the canary", above a merged change request and the open one for the changelog.](images/statusline-release.png)
 
@@ -45,12 +47,26 @@ Press **⌘K** at a zsh prompt in iTerm2 and [`beacon pick`](/cli?id=beacon-pick
 | Key | Does |
 |:---|:---|
 | ↑ ↓ | move |
-| ↵ | raise the session's window |
+| ↵ | raise the session's window (iTerm2) |
 | ⌥W / ⌥C | open its project page / its directory in your editor |
 | Tab | flip between status and recency order |
 | Esc | hand the terminal back to the shell |
 
 It reads session state directly, so it works with `beacon serve` stopped. ⌘K comes from an app-wide iTerm2 key binding `beacon layout` adds, since a Command chord never reaches the shell; it takes the place of Clear Buffer, which stays in the Edit menu. In another terminal, or for a key of your own, `beacon config pick-key` binds one in zsh (`^[p` for Option-P); `exec zsh` picks up the change, and `beacon pick` typed at the prompt always works. For a key that works from any app, give an iTerm2 hotkey window's profile `beacon pick` as its text to send at start. Inside a Claude Code session, `/beacon switch` lists the other sessions in the same order in the panel.
+
+## What still needs iTerm2
+
+Everything iTerm2 still does is about its tabs and windows, which only iTerm2 lets beacon reach:
+
+| Feature | Elsewhere |
+|:---|:---|
+| The **tab**: its color for what Claude is doing, its `project` over `task` label, and the mode's glyph | the panel carries the mode, and the sessions view the color |
+| **Raising a session's window**: ↵ in `beacon pick`, a dashboard card, the tab stack's `[ go ]` | the list still shows every session; switch to it yourself |
+| **⌘K** opening `beacon pick` | `beacon config pick-key` binds a zsh key of your own, or type `beacon pick` |
+| The tab strip's **layout** (`beacon layout`, the `tab.*` and `pane-title-bar` settings) | not needed: the panel and the sessions view have no layout of their own |
+| The **badge**, off by default | the panel names the project, and the sessions view the activity |
+
+Nothing inside the pane is iTerm2's any more: the status bar and the mode backgrounds are gone, and beacon writes one iTerm2 profile, `beacon`, which exists to carry the tab's label.
 
 ## Also in 3.0
 

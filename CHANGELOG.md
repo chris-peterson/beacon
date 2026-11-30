@@ -2,12 +2,13 @@
 
 ## Unreleased
 
-### Release mode automatically clears
-
-A session left `release` mode only when someone ran `beacon resume`, so a
-finished release kept its 🚀, its ribbon, and `releasing` in the footer.
-beacon now leaves the mode once anchor announces the published release. The
-release's link stays on the status lines, struck through as `released 🚀`.
+beacon 3.0 moves what it shows about a session out of iTerm2 and into Claude
+Code and the browser, so it no longer asks you to run iTerm2. The status
+panel, the modes, the sessions view, the tab stack, and `beacon pick` work the
+same in Ghostty, WezTerm, VS Code's terminal, or any terminal Claude Code runs
+in. What still needs iTerm2 is its tabs and windows: the tab's color, label,
+and mode glyph, raising a session's window, ⌘K, the tab strip's layout, and
+the opt-in badge. Nothing inside the pane is iTerm2's any more.
 
 ### beacon's lines move above the prompt, and the status bar and status line go (breaking)
 
@@ -127,6 +128,13 @@ anything is running it.
 A CR that waits on another is led by `↳`, and a CR stacked on another hangs
 off it like a branch (`├`, `│`, `└`), so the two relations read apart at a
 glance.
+
+### Release mode automatically clears
+
+A session left `release` mode only when someone ran `beacon resume`, so a
+finished release kept its 🚀, its ribbon, and `releasing` in the footer.
+beacon now leaves the mode once anchor announces the published release. The
+release's link stays on the status lines, struck through as `released 🚀`.
 
 ### Status line colors meet WCAG AA
 
