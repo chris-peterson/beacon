@@ -178,6 +178,11 @@ A ref from another project is named with its project (`anchor#201`) even when
 it is the only project on the row. Bare, it read as an issue in the session's
 own project.
 
+A session started from a parent path of your checkouts, rather than from
+inside one, shows the CR it opens in one of them. It used to keep the panel's
+link and row empty, because the CR's repository wasn't the path the session
+started in.
+
 ## 2.22.0
 
 ### The selected tab stands out in a Minimal strip

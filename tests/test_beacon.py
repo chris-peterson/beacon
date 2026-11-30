@@ -10039,6 +10039,79 @@ class AnnouncedLinkReachesTheRow(BeaconTest):
         self.assertEqual(self._refs(), ["#12"])
 
 
+class AnnouncedCrUnderAWorkspace(BeaconTest):
+    """PROV-07 tier 0 for a session started from a folder of checkouts.
+
+    Such a session's anchor is in no project, so it has no link of its own: a
+    CR it opened in a checkout below it is the work it is about. Real
+    directories under a fake $HOME, because the rule turns on whether the
+    anchor holds a project marker."""
+
+    URL = "https://gitlab.example.com/g/container/-/merge_requests/55"
+    TITLE = "Build the 11.0 image"
+
+    def setUp(self):
+        super().setUp()
+        self._home = tempfile.TemporaryDirectory()
+        self.addCleanup(self._home.cleanup)
+        home = Path(self._home.name).resolve()
+        patcher = mock.patch.dict(os.environ, {"HOME": str(home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.workspace = home / "src" / "acme"
+        self.checkout = self._project(self.workspace / "container")
+        self.sibling = self._project(self.workspace / "docs")
+        self.outside = self._project(home / "elsewhere")
+
+    @staticmethod
+    def _project(path):
+        (path / ".git").mkdir(parents=True)
+        return path
+
+    def _announce(self, anchor, cwd):
+        self.beacon.write_state("anchor.cwd", str(anchor))
+        line = "codes.bridgeai.anchor/cr.created " + json.dumps(
+            {"uri": self.URL, "title": self.TITLE})
+        with mock.patch.object(self.beacon, "_tack_landed_urls", return_value=set()):
+            self.beacon._read_announcements(
+                {"cwd": str(cwd), "tool_response": {"stdout": line}})
+
+    def _link(self):
+        return (self.beacon.read_state("resolved.url") or "",
+                self.beacon.read_state("resolved.url_label") or "")
+
+    def _refs(self):
+        return [e["ref"] for e in self.beacon.read_state_json("deliverables", [])]
+
+    def test_a_cr_opened_in_a_checkout_below_reaches_the_panel(self):
+        self._announce(self.workspace, self.checkout)
+        self.assertEqual(self._link(), (self.URL, self.TITLE))
+        self.assertEqual(self._refs(), ["!55"])
+
+    def test_the_per_turn_resolve_answers_the_same(self):
+        self._announce(self.workspace, self.checkout)
+        self.assertEqual(self.beacon._announced_cr_url(self.workspace),
+                         (self.URL, self.TITLE))
+
+    def test_from_a_subdirectory_of_the_checkout_too(self):
+        nested = self.checkout / "deploy"
+        nested.mkdir()
+        self._announce(self.workspace, nested)
+        self.assertEqual(self._refs(), ["!55"])
+
+    def test_a_checkout_outside_the_workspace_does_not(self):
+        self._announce(self.workspace, self.outside)
+        self.assertEqual(self._link(), ("", ""))
+        self.assertEqual(self._refs(), [])
+
+    def test_an_anchor_inside_a_project_keeps_the_strict_match(self):
+        # The agent wandered from the anchored checkout into a sibling: that
+        # CR is not what the anchored project's link names.
+        self._announce(self.checkout, self.sibling)
+        self.assertEqual(self._link(), ("", ""))
+        self.assertEqual(self._refs(), [])
+
+
 class AnnouncedTackRoute(BeaconTest):
     """WIP-02: the route a session is on is what tack announced when it bound
     the session — the join beacon used to reconstruct by scanning route files
