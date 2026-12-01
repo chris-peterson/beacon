@@ -171,6 +171,10 @@ already matches. Covers `pane-title-bar`, `tab.font-size`,
 
 ### Fixed
 
+`/clear` clears the status panel's task, mode, and deliverables, and closes
+the session switcher. The panel used to keep the old conversation's until its
+next read, up to 15 seconds later.
+
 A C1 control character in an announced title or URL no longer reaches the
 status line, where a terminal can read one as the start of an escape sequence.
 

@@ -62,7 +62,7 @@ const ok = (stdout: string): Reply => ({ exitCode: 0, stdout, stderr: '', isStdo
 
 /** The engine and the beacon CLI beneath the hooks module, in memory. */
 function worldOf(on: On, { head = HEAD, statusline = STATUSLINE } = {}) {
-  const world = { runs: [] as string[][], commands: [] as string[], toasts: [] as string[], panes: [] as string[] }
+  const world = { runs: [] as string[][], commands: [] as string[], toasts: [] as string[], panes: [] as string[], sessionId: SESSION_ID }
   mock.clock(on)
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/plugins/beacon', CLAUDE_CODE_SESSION_ID: SESSION_ID } }))
   on('session.root', () => ({ value: '/src/acme' }))
@@ -77,7 +77,8 @@ function worldOf(on: On, { head = HEAD, statusline = STATUSLINE } = {}) {
     return { value: ok('') }
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
-  on('session.id', () => ({ value: SESSION_ID }))
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }))
+  on('session.id', () => ({ value: world.sessionId }))
   on('command.register', ($, e) => {
     world.commands.push(e.name)
     return { value: { command: e.name } }
@@ -391,6 +392,19 @@ describe('status panel', () => {
     await started($)
     await $.ui.render(FOOTER)
     expect(footer.modes).toEqual(['memory paused'])
+  })
+
+  test('STATUS-06: the band reads as the session asking, so a /clear\'s fresh session never draws the old one\'s rows', async ($, on) => {
+    const world = worldOf(on)
+    await started($)
+    expect(ran(world.runs, 'status-panel', '--session', SESSION_ID)).toBe(true)
+    await $.command.run(commandOf('switch'))
+    expect(world.panes).toEqual(['beacon-pick'])
+    world.sessionId = 'sess-2'
+    await $.session.end({ reason: 'clear', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
+    for (let i = 0; i < 200; i++) await Promise.resolve()
+    expect(world.panes).toEqual([])
+    expect(ran(world.runs, 'status-panel', '--session', 'sess-2')).toBe(true)
   })
 
   test('STATUS-07: /beacon refuses anything but switch', async ($, on) => {

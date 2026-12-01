@@ -7700,11 +7700,11 @@ def _code_button_label() -> str:
     return Path(_code_launch_argv()[0]).name
 
 
-def cmd_status_panel(_args):
+def cmd_status_panel(args):
     """STATUS-06: everything the status panel draws for this session, as one
     JSON object: the head row, and the status lines under it (`lines`,
     STATUS-01). One process per poll, since the panel polls every session."""
-    print(json.dumps(_status_panel_payload()))
+    print(json.dumps(_status_panel_payload(asking=args.session)))
 
 
 def _status_panel_review() -> dict | None:
@@ -7720,8 +7720,14 @@ def _status_panel_review() -> dict | None:
     return {**REVIEW_PANEL, "target": _display_safe(target, limit=None), "href": href}
 
 
-def _status_panel_payload() -> dict:
+def _status_panel_payload(asking: str | None = None) -> dict:
     head = _status_panel_head()
+    # After a `/clear` the pane's state is the ended session's until the fresh
+    # start's hook wipes it (HOOK-08a), so the session asking sees only what
+    # outlives a conversation: the project, the branch, and the buttons.
+    recorded = read_state("claude_session_id")
+    if asking and recorded and asking != recorded:
+        return {**head, "task": None, "mode": None, "review": None, "lines": []}
     review = _status_panel_review()
     # A mode with a ribbon carries its note there, so line 1 doesn't repeat it.
     ribbon = bool(head["mode"] and head["mode"]["band"])
@@ -9693,9 +9699,12 @@ def _build_parser() -> "argparse.ArgumentParser":
                     help="also clear the iTerm2 session's screen + scrollback for a clean stand-down")
 
 
-    sub.add_parser("status-panel",
-                   help="(internal) what the status panel draws for this session, as JSON: "
-                        "the head row and the status lines")
+    sp = sub.add_parser("status-panel",
+                        help="(internal) what the status panel draws for this session, as JSON: "
+                             "the head row and the status lines")
+    sp.add_argument("--session", metavar="ID",
+                    help="the Claude session asking; state written for another answers "
+                         "only the project and branch")
 
     sp = sub.add_parser("release",
                         help="enter release mode (ship-it flow in progress) with an optional note")

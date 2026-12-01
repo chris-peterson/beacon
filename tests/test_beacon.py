@@ -2613,7 +2613,7 @@ class TheStatusPanelDrawsThisSession(BeaconTest):
              mock.patch.object(self.beacon, "_bound_route_record", return_value={"route": "acme"}), \
              mock.patch.object(self.beacon, "_route_doc_for") as route, \
              contextlib.redirect_stdout(buf):
-            self.beacon.cmd_status_panel(types.SimpleNamespace())
+            self.beacon.cmd_status_panel(types.SimpleNamespace(session=None))
         [head] = buf.getvalue().splitlines()
         self.assertEqual(json.loads(head)["project"], "acme")
         self.assertEqual(json.loads(head)["task"], "widgets")
@@ -2624,6 +2624,24 @@ class TheStatusPanelDrawsThisSession(BeaconTest):
         self.assertEqual(json.loads(head)["anchor_cwd"], self.beacon.read_state("anchor.cwd"))
         scan.assert_not_called()
         route.assert_not_called()
+
+    def test_a_session_after_clear_sees_only_what_outlives_the_old_one(self):
+        """STATUS-06: until the fresh start's wipe lands, the state is the
+        ended session's, so the session asking gets the project and branch
+        alone."""
+        self.beacon.write_state("claude_session_id", "sess-old")
+        self.beacon.write_state("anchor.project", "acme")
+        self.beacon.write_state("override.task", "widgets")
+        own = self.beacon._status_panel_payload(asking="sess-old")
+        self.assertEqual(own["task"], "widgets")
+        self.assertEqual(own["mode"]["name"], "pause")
+        self.assertIn("back after standup", own["mode"]["note"])
+        fresh = self.beacon._status_panel_payload(asking="sess-new")
+        self.assertEqual(fresh["project"], own["project"])
+        self.assertIsNone(fresh["task"])
+        self.assertIsNone(fresh["mode"])
+        self.assertIsNone(fresh["review"])
+        self.assertEqual(fresh["lines"], [])
 
     def test_the_head_links_and_colors_the_branch(self):
         """STATUS-06: the project and branch pages, and the branch's sync

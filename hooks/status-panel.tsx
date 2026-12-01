@@ -190,9 +190,10 @@ async function beacon($: EngineInterface, args: string[], options: { stdin?: str
 }
 
 // STATUS-06: the head row and the status lines under it, from one process. Read while collapsed too: the footer's mode label still shows.
+// It names the session asking: after a `/clear` the pane's state is the ended session's until the fresh start's hook wipes it.
 async function refresh($: EngineInterface): Promise<void> {
   try {
-    const row = await beacon($, ['status-panel'])
+    const row = await beacon($, ['status-panel', '--session', await $.session.id()])
     head = row.exitCode === 0 && row.stdout.trim() !== '' ? (JSON.parse(row.stdout) as Head) : null
     statusLines = (head?.lines ?? []).map(segmentsOf)
     lastError = ''
@@ -268,6 +269,15 @@ export const register: Register = on => {
     const r = await next(e)
     void refresh($)
     $.clock.every(POLL_MS, () => void refresh($))
+    return r
+  })
+  // A `/clear` starts no session for the module, so the panel reads afresh once the engine has moved on to the new one, and the list of other sessions goes with the old.
+  on('session.end', async ($, e, next) => {
+    const r = await next(e)
+    if (e.reason === 'clear') {
+      if (picker) await closePicker($)
+      void refresh($)
+    }
     return r
   })
   on('turn.start', async ($, e, next) => {
