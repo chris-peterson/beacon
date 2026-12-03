@@ -9,10 +9,9 @@ session and any terminal, with nothing to turn on. It shows the session's
 project, its branch (colored by how it sits against its upstream, marked
 ahead or behind, and a link to its page when it has one), its task, and the
 lines the status line used to carry: what shipped, and the open change
-requests and issues. Two buttons at the end of the top row,
-named for what they open (`↖ github`, `code ↗`), open the project page and the
-session's directory in your editor; `w` and `c` press them with the band
-focused. It shows this session only. It needs Claude Code 2.1.287 or later.
+requests and issues. Two buttons at the end of the top row, `code .` and
+`web →`, open the session's directory in your editor and the project page; `c`
+and `w` press them with the band focused. It shows this session only. It needs Claude Code 2.1.287 or later.
 
 What it replaces:
 

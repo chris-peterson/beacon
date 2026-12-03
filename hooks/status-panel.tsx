@@ -9,9 +9,8 @@ const BRANCH_HUE: Record<string, string> = { default: '#8d98c4', clean: '#8be9fd
 // THEME-03's action hues: one for the project page, one for the editor.
 const WEB_HUE = '#8be9fd'
 const CODE_HUE = '#ff79c6'
-// The arrows the iTerm2 status bar's `↖ web` and `↗ code` carried, each on its button's outer side, so the pair bookends the row's end.
-const WEB_GLYPH = '↖'
-const CODE_GLYPH = '↗'
+// The pair reads left to right as near to far: the editor on this directory (`code .`, the command it runs), then the project page out on the web.
+const WEB_LABEL = 'web →'
 // The ribbon's text over a mode's `band` hue, which MODE_SPECS keeps dark so one light foreground reads on every mode.
 const RIBBON_TEXT = '#f8f8f2'
 const RIBBON_HINT = '#bfbfd0'
@@ -44,7 +43,7 @@ type Head = {
   branch_sync: string
   branch_slot: 'default' | 'clean' | 'diverged' | 'untracked' | null
   branch_url: string | null
-  /** The project page's host by name (`github`), the web button's label; null with no remote. */
+  /** The project page's host by name (`github`); null with no remote, which leaves the web button off. */
   forge: string | null
   /** The editor the code button runs, by its program's name (`code`). */
   code_label: string
@@ -317,9 +316,8 @@ export const register: Register = on => {
           {/* Only once the anchor is known: before it, a press could only answer that there is no directory. */}
           {head?.anchor_cwd ? [
             <Box key="actions" flexDirection="row" gap={1} flexShrink={0}>
-              {/* Labeled by what they open: the forge and the editor, each with its status bar arrow on the outer side. */}
-              {head.forge ? [<Button key="web" hotkey="w" label={`${WEB_GLYPH} ${head.forge}`} onPress={() => void openWith($, 'open-url')}><Text color={WEB_HUE}>{`${WEB_GLYPH} ${head.forge}`}</Text></Button>] : []}
-              <Button key="code" hotkey="c" label={`${head.code_label} ${CODE_GLYPH}`} onPress={() => void openWith($, 'open-code')}><Text color={CODE_HUE}>{`${head.code_label} ${CODE_GLYPH}`}</Text></Button>
+              <Button key="code" hotkey="c" label={`${head.code_label} .`} onPress={() => void openWith($, 'open-code')}><Text color={CODE_HUE}>{`${head.code_label} .`}</Text></Button>
+              {head.forge ? [<Button key="web" hotkey="w" label={WEB_LABEL} onPress={() => void openWith($, 'open-url')}><Text color={WEB_HUE}>{WEB_LABEL}</Text></Button>] : []}
             </Box>,
           ] : []}
         </Box>

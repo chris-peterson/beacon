@@ -1871,8 +1871,8 @@
           '<span class="pip-age"></span>' +
           '<span class="pip-actions">' +
             '<button type="button" class="pip-btn go" data-tip="Raise its iTerm2 window" hidden>go →</button>' +
-            '<button type="button" class="pip-btn web" data-tip="Open the project page" hidden></button>' +
             '<button type="button" class="pip-btn code" hidden></button>' +
+            '<button type="button" class="pip-btn web" data-tip="Open the project page" hidden>web →</button>' +
           "</span></div>" +
         '<div class="pip-detail"><div class="pip-note"></div><div class="pip-turn"></div><div class="pip-lines"></div></div>' +
         '<div class="pip-err"></div>';
@@ -1972,8 +1972,7 @@
       web.hidden = !(canOpen && panel.forge);
       code.hidden = !canOpen;
       if (canOpen) {
-        if (panel.forge) web.textContent = "↖ " + panel.forge;
-        code.textContent = panel.code_label + " ↗";
+        code.textContent = panel.code_label + " .";
         code.dataset.tip = "Open its directory in " + panel.code_label;
       }
 
