@@ -1402,6 +1402,11 @@ ANNOUNCED_ARTIFACT_KEYS = ("cr.merged", "issue.created", "release.created")
 # issue is open by definition — a merge is the one that has to be recorded.
 ANNOUNCED_DELIVERING_KEYS = ("cr.merged",)
 
+# The announced keys whose artifact the row titles though its kind stays bare
+# (STATUS-03 *Titles*): an issue this session filed is its own act, not context
+# it picked up, so it earns the width a title takes.
+ANNOUNCED_TITLED_KEYS = ("issue.created",)
+
 # The announced keys that end the phase a mode declares (HOOK-13a): the exit
 # HOOK-13's skill subscription enters from. A published release is the release
 # flow's last fact, and the deliverable it records keeps the link on the row.
@@ -1757,6 +1762,17 @@ def _record_announced_artifact(key: str, body: dict) -> None:
             delivered = []
         if url not in delivered:
             write_state("announced.delivered", json.dumps(delivered + [url]))
+    if key in ANNOUNCED_TITLED_KEYS:
+        filed = read_state_json("announced.filed", [])
+        if not isinstance(filed, list):
+            filed = []
+        if url not in filed:
+            write_state("announced.filed", json.dumps(filed + [url]))
+        # The forge read that would title it trails the filing by a refresh;
+        # the announcement already knows, so the row shows it at once.
+        title = _display_safe(str(body.get("title") or ""))
+        if title:
+            _update_links(url, title=title)
     _record_deliverable(ref, url, _project_id_from_url(url))
 
 
@@ -5397,6 +5413,15 @@ def _announced_delivered_urls() -> set[str]:
     return {u for u in urls if isinstance(u, str)}
 
 
+def _announced_filed_urls() -> set[str]:
+    """Issues a sibling announced as filed this session (STATUS-03 *Titles*),
+    by their canonical spelling so a GitLab work-item URL still matches."""
+    urls = read_state_json("announced.filed", [])
+    if not isinstance(urls, list):
+        return set()
+    return {_canonical_item_url(u) for u in urls if isinstance(u, str)}
+
+
 def _record_deliverable(ref: str, url: str, project_id: str, expanded: bool = False) -> None:
     """STATUS-03: append a deliverable the session has touched. Deduped on
     URL, and a re-touch moves the entry to the end. Capped at DELIVERABLES_MAX,
@@ -7217,6 +7242,7 @@ def _wipe_session_for_fresh_start() -> None:
     # the landed set is what this session shipped.
     remove_state("announced.cr")
     remove_state("announced.delivered")
+    remove_state("announced.filed")
     # The window the row is scoped to (_session_started_at). Stamped at the same
     # boundary as the wipe so the two agree: the wipe empties the row, and this
     # keeps acquisition from refilling it with the route's earlier work.
@@ -7486,13 +7512,15 @@ def _row_spans_projects(entries: list[dict], links: dict) -> bool:
     return len(projects) > 1
 
 
-def _statusline_item(entry: dict, ref: str, record: dict, sgr: str, cap: int, qualify: bool) -> str:
+def _statusline_item(entry: dict, ref: str, record: dict, sgr: str, cap: int, qualify: bool,
+                     titled: bool = False) -> str:
     """One entry on an open-work line: `ref`, its label as the caller chose
-    to qualify it, then (for a CR) its own title capped at `cap` (none at 0)
-    and the issues it closes, each led by its project when `qualify`."""
+    to qualify it, then (for a CR, or an entry `titled` though its kind stays
+    bare) its own title capped at `cap` (none at 0) and the issues it closes,
+    each led by its project when `qualify`."""
     url = entry.get("url", "")
     out = f"\033[{sgr}m{_osc8(url, ref)}\033[0m"
-    if _deliverable_kind(url) != "cr":
+    if _deliverable_kind(url) != "cr" and not titled:
         return out
     if record.get("conflicts") is True:
         out += f" \033[{STATUSLINE_CONFLICT_SGR}m{STATUSLINE_CONFLICT}\033[0m"
@@ -7510,12 +7538,13 @@ def _statusline_item(entry: dict, ref: str, record: dict, sgr: str, cap: int, qu
 
 
 def _statusline_kind_lines(entries: list[dict], links: dict, sgr: str, blocked_sgr: str,
-                           width: int | None, qualify: bool) -> list[str]:
+                           width: int | None, qualify: bool, titled: frozenset[str] = frozenset()) -> list[str]:
     """One kind's open work: the entries with no dependency among them share a
     line, and each dependency tree follows, one entry per line, indented under
     what it waits on or is stacked on. An indented entry waits on something
     still open on the row, so it takes `blocked_sgr`, and what is left in `sgr`
-    is exactly what can move now."""
+    is exactly what can move now. An entry in `titled` (canonical URLs) carries
+    its title, and so takes a line of its own ahead of the shared one."""
     by_url = {e["url"]: e for e in entries}
     canonical = {_canonical_item_url(u): u for u in by_url}
 
@@ -7530,12 +7559,15 @@ def _statusline_kind_lines(entries: list[dict], links: dict, sgr: str, blocked_s
 
     def item(u, cap, blocked=False):
         return _statusline_item(by_url[u], refs[u], links.get(u) or {},
-                                blocked_sgr if blocked else sgr, cap, qualify)
+                                blocked_sgr if blocked else sgr, cap, qualify,
+                                _canonical_item_url(u) in titled)
 
-    lines = []
-    if loose:
+    alone = [u for u in loose if _canonical_item_url(u) in titled]
+    shared = [u for u in loose if _canonical_item_url(u) not in titled]
+    lines = [_fit_line(lambda cap, u=u: item(u, cap), width) for u in alone]
+    if shared:
         lines.append(_fit_line(
-            lambda cap: STATUSLINE_SEPARATOR.join(item(u, cap) for u in loose), width))
+            lambda cap: STATUSLINE_SEPARATOR.join(item(u, cap) for u in shared), width))
     def tree_glyph(glyph):
         return f"\033[{STATUSLINE_TREE_SGR}m{glyph}\033[0m"
 
@@ -7602,7 +7634,8 @@ def _statusline_open_lines(entries: list[dict], links: dict, qualify: bool) -> l
     return (_statusline_kind_lines(crs, links, STATUSLINE_CR_SGR, STATUSLINE_CR_BLOCKED_SGR,
                                    width, qualify)
             + _statusline_kind_lines(issues, links, STATUSLINE_ISSUE_SGR,
-                                     STATUSLINE_ISSUE_BLOCKED_SGR, width, qualify))
+                                     STATUSLINE_ISSUE_BLOCKED_SGR, width, qualify,
+                                     frozenset(_announced_filed_urls())))
 
 
 def _statusline_delivered_line(entries: list[dict], links: dict, qualify: bool) -> str:

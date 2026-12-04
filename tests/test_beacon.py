@@ -6681,6 +6681,16 @@ class StatusLineProvider(BeaconTest):
                     title="Some issue summary")
         self.assertEqual(self._lines(), ["#4"])
 
+    def test_an_issue_filed_this_session_carries_its_title_on_its_own_line(self):
+        # Filing it is the session's own act, so it earns the width; the issues
+        # it only picked up keep sharing the bare line under it.
+        self._touch("#9", "https://x.test/w/pull/9", "gh:acme/widgets", title="Rework the cart")
+        self._touch("#4", "https://x.test/w/issues/4", "gh:acme/widgets", title="Old context")
+        self._touch("#5", "https://x.test/w/issues/5", "gh:acme/widgets", title="More context")
+        self._touch("#12", "https://x.test/w/issues/12", "gh:acme/widgets", title="Cart drops items")
+        self.beacon.write_state("announced.filed", json.dumps(["https://x.test/w/issues/12"]))
+        self.assertEqual(self._lines(), ["#9 Rework the cart", "#12 Cart drops items", "#5 · #4"])
+
     def test_a_long_title_is_ellipsized(self):
         self._touch("#9", "https://x.test/w/pull/9", "gh:acme/widgets", title="x" * 200)
         title = self._lines()[0].split(" ", 1)[1]
@@ -9850,6 +9860,16 @@ class AnnouncedArtifacts(BeaconTest):
         self._observe(self._line("issue.created", uri=self.ISSUE, title="Bug"))
         self.assertEqual(self._refs(), ["#12"])
         self.assertEqual(self._delivered(), [])
+
+    def test_a_filed_issue_keeps_its_announced_title(self):
+        # The row titles it before any forge read lands (STATUS-03 *Titles*).
+        self._observe(self._line("issue.created", uri=self.ISSUE, title="Bug"))
+        self.assertEqual(self.beacon.read_state_json("announced.filed", []), [self.ISSUE])
+        self.assertEqual(self.beacon._read_links()[self.ISSUE]["title"], "Bug")
+
+    def test_an_issue_only_touched_is_not_filed(self):
+        self._touch("#12", self.ISSUE)
+        self.assertIsNone(self.beacon.read_state_json("announced.filed", None))
 
     def test_a_published_release_lands_delivered(self):
         self._observe(self._line("release.created", uri=self.RELEASE, tag="v2.9.2"))
