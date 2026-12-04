@@ -175,7 +175,7 @@ beacon serve status       # is it installed and running?
 beacon serve uninstall    # tear it down
 ```
 
-The unit runs `beacon serve` via the `~/.local/bin/beacon` wrapper, so a plugin upgrade that refreshes the wrapper keeps the service working. The state files stay the source of record; `serve` re-reads them per request, so the service can restart between two polls without the dashboard noticing.
+The unit runs `beacon serve` via the `~/.local/bin/beacon` wrapper, so a plugin upgrade that refreshes the wrapper keeps the service working. It also records the state dir `serve install` resolved, since a service starts without your shell's environment: after changing `$BEACON_DATA_DIR` or `$XDG_STATE_HOME`, run `beacon serve install` again. The state files stay the source of record; `serve` re-reads them per request, so the service can restart between two polls without the dashboard noticing.
 
 ### Running a dashboard on another origin
 

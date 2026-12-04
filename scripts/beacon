@@ -432,7 +432,7 @@ _beacon() {
     'import:restore per-session state from a beacon export file'
     'completions:install or print shell completions'
     'install:run all install steps (wrapper, completions, + iTerm2 adapter if present)'
-    'refresh-iterm-profiles:re-render the iTerm2 dynamic profiles from config'
+    'refresh-iterm-profiles:re-render the iTerm2 dynamic profile from config'
     'layout:audit or apply the app-wide iTerm2 fleet layout'
     'config:show or change the user config (tab.style, tab.look, tab.indent, tab.font-size, tab.vertical-padding, pane-title-bar, iterm-notifications, auto-pause, origins)'
     'copy-url:copy the resolved URL to the clipboard'
@@ -8845,7 +8845,7 @@ def cmd_install(_args):
     step("shell integration")
     _install_shell_source()
     print()
-    step("iTerm2 dynamic profile (status bar + badge sizing)")
+    step("iTerm2 dynamic profile")
     ok, msg = install_dynamic_profile()
     print(f"  ✓ {msg}" if ok else _color("33", f"  ! {msg}"))
     warning = _render_shadowed_warning() if ok else None

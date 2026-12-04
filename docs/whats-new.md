@@ -65,6 +65,7 @@ Check the rest against your setup:
 | set `statusbar.buttons.<name>.cmd` in `~/.config/beacon/config.json` | move it to `buttons.<name>.cmd`. beacon no longer reads the old key. Button labels are no longer configurable: the panel labels each button by what it opens. |
 | named the `beacon-dev` profile in a script, an AppleScript, or a key binding | use `beacon`. The profile keeps its GUID, so iTerm2's default-profile setting and existing windows follow it on their own. |
 | used `beacon config status-panel` or `/beacon on` / `off` | drop them: the panel is always on, so there is nothing to switch. |
+| run the always-on serve service and set `$BEACON_DATA_DIR` or `$XDG_STATE_HOME` | run `beacon serve install` again. Upgrading restarts the 2.x unit as it was, and only a fresh install carries the dir into it, so until then the dashboard reads `~/.local/state/beacon` while your sessions write the dir you set. |
 | run your own dashboard against `beacon serve` | `/mode-bg/<mode>` is gone, since mode cards take the bar's hue. The pop-out's new `/panel/<hash>` and `/open` routes fall under the same `focus_origins` allowlist as the others. |
 
 The pause, release, and done pane backgrounds and their watermarks are gone with nothing to replace them: the panel's bar and the tab's glyph carry the mode.
