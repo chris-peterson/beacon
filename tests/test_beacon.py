@@ -1452,6 +1452,19 @@ class DataDirResolution(BeaconTest):
         self.beacon._adopt_legacy_state(again=True)
         self.assertEqual((self.beacon.STATE_DIR / "eeee.activity").read_text(), "working")
 
+    def test_serve_never_brings_back_what_3x_deleted(self):
+        self._legacy_file("beacon-inline", "state/ffff.mode", "pause", 1000)
+        self._legacy_file("beacon-inline", "logs/errors.log", "2.x\n", 1000)
+        self._adopt()
+        (self.beacon.STATE_DIR / "ffff.mode").unlink()
+        late = (self.beacon.DATA_DIR / "adopted").stat().st_mtime + 60
+        self._legacy_file("beacon-inline", "logs/errors.log", "2.x later\n", late)
+        self.beacon._adopt_legacy_state(again=True)
+        self.assertFalse((self.beacon.STATE_DIR / "ffff.mode").exists(),
+                         "a resumed mode stays resumed")
+        self.assertEqual((self.beacon.LOGS_DIR / "errors.log").read_text(), "2.x\n",
+                         "the repeat pass leaves 3.0's log alone")
+
     def test_adoption_retires_the_2x_pointer(self):
         pointer = Path(os.environ["XDG_CONFIG_HOME"]) / "beacon" / "data-dir"
         pointer.parent.mkdir(parents=True, exist_ok=True)
@@ -5767,11 +5780,13 @@ class ServiceUnit(unittest.TestCase):
         self.assertIn("<string>/x/beacon</string>", out)
         self.assertIn("<string>serve</string>", out)
         self.assertIn("<string>1234</string>", out)
+        self.assertIn(f"<key>BEACON_DATA_DIR</key>\n        <string>{self.beacon.DATA_DIR}</string>", out)
 
     def test_render_systemd_embeds_wrapper_restart_and_port(self):
         out = self.beacon._render_systemd_unit(Path("/x/beacon"), 1234)
         self.assertIn("Restart=always", out)
         self.assertIn("ExecStart=/x/beacon serve --port 1234", out)
+        self.assertIn(f"Environment=BEACON_DATA_DIR={self.beacon.DATA_DIR}", out)
         self.assertIn("WantedBy=default.target", out)
 
     def test_install_launchd_writes_and_loads_idempotently(self):

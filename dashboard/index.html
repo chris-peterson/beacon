@@ -1551,10 +1551,11 @@
     // Picture-in-Picture) holding the dashboard's own sessions in its own order,
     // stacked in one column: the ones waiting on you, then each route group, the
     // groupless last (WIP-10, WIP-16). Each tile is that session's
-    // status panel (WIP-19): its mode ribbon, head row, CR / issue lines, and web
-    // and code buttons, read from /panel/<hash> (WIP-22) and pressed through
-    // /open (WIP-23). A tile is a focus trigger, not an expander: a click outside
-    // its links and buttons raises the session's iTerm2 window. The PiP window is
+    // status panel, collapsed (WIP-19): a mode edge, the head row, and go, code,
+    // and web buttons, read from /panel/<hash> (WIP-22) and pressed through
+    // /open (WIP-23); only `go →` raises the session's iTerm2 window. A click
+    // elsewhere on the head row expands the tile to its note, latest turn, and
+    // CR / issue lines. The PiP window is
     // inherently always-on-top and it auto-fits its height to content each
     // render. Chromium-only (Document PiP); elsewhere the button stays hidden.
     const PIP_CSS = `

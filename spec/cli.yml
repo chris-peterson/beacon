@@ -155,7 +155,7 @@ commands:
     - name: --skip-layout
 - name: refresh-iterm-profiles
   usages:
-  - summary: re-render the iTerm2 dynamic profiles (applies a changed button label)
+  - summary: re-render the iTerm2 dynamic profile (applies a key binding added to the parent profile)
     flags:
     - name: --remigrate
 - name: layout

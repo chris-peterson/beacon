@@ -61,7 +61,7 @@ Every place beacon shows state has one name, and the code, the spec, commits, an
 |:---|:---|:---|:---|
 | **Tab** | Label: `project` over `task`, led by the mode glyph or a block glyph. Color: `activity`. Line 1 doubles as the OS window title | §4.6 `TAB`, §4.8 `TITLE` | [Layout](https://chris-peterson.github.io/beacon/#/iterm/layout) |
 | **Badge** | Project and activity color, or one line another tool sets; off by default | §4.3 `BADGE` | [Turning the badge on](https://chris-peterson.github.io/beacon/#/iterm/layout?id=turning-the-badge-on) |
-| **Status panel** | This session's declared mode as a ribbon in the mode's hue, with its note, and as a label in Claude Code's footer; then its project, branch, and task, its status lines, and buttons for the project page and the editor; drawn by a hooks module in Claude Code's band above the prompt, in any terminal | §4.9 `STATUSLINE` | [The status panel](https://chris-peterson.github.io/beacon/#/statusline) |
+| **Status panel** | This session's declared mode as a ribbon in the mode's hue, with its note, and as a label in Claude Code's footer; then its project, branch, and task, its status lines, and buttons for the project page and the editor; drawn by a hooks module in Claude Code's band above the prompt, in any terminal | §4.9 `STATUS` | [The status panel](https://chris-peterson.github.io/beacon/#/statusline) |
 | **Sessions view** | Every session at once: `wip` / `watch` / `serve` | §3.8 `WIP` | [The sessions view](https://chris-peterson.github.io/beacon/#/cli?id=the-sessions-view), [demo](https://chris-peterson.github.io/beacon/#/demo) |
 
 Adding a surface is a spec change (§4.1), not an implementation choice.

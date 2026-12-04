@@ -584,9 +584,9 @@ A re-render cannot reach a profile iTerm2 holds a saved copy of (DIAG-05), so wh
 
 That reload is the assumption the whole subcommand rests on, so it shall be checked rather than assumed: after a successful render the plugin shall report any profile iTerm2 has stopped loading (DIAG-05) and exit non-zero naming the remedy: delete the saved copies, then run it again. A render that writes its file and reports it written, while iTerm2 reads none of it, is the failure mode this closes: nothing in the command's own output distinguishes it from success. `install` (CMD-08) makes the same report at its profile step, which is where an iTerm2 upgrade is most likely to be met.
 
-The rendered profile embeds paths (the plugin script behind each action shell, the absolute interpreter), so profile content is **plugin-root relative**. The upgrade path is therefore CMD-26, not this subcommand: run through a stale wrapper it would bake the previous version's root into the buttons. What it *is* for is the staleness a version bump can't explain: a `statusbar.buttons.<name>.label` edit (the only one a user initiates), an interpreter that moved out from under the baked absolute path, and reclaiming a profile edited in iTerm2's GUI, which is also why the render never short-circuits on matching content, since iTerm2 re-serializes dynamic profiles back to disk with such edits folded in.
+The rendered profile embeds paths (the plugin script behind each action shell, the absolute interpreter), so profile content is **plugin-root relative**. The upgrade path is therefore CMD-26, not this subcommand: run through a stale wrapper it would bake the previous version's root into the key bindings. What it *is* for is the staleness a version bump can't explain: a key binding added to the parent profile (FOCUS-07, the only one a user initiates), an interpreter that moved out from under the baked absolute path, and reclaiming a profile edited in iTerm2's GUI, which is also why the render never short-circuits on matching content, since iTerm2 re-serializes dynamic profiles back to disk with such edits folded in.
 
-It is never a first-install step: `install` (CMD-08) writes the profile itself, through the same renderer, so a fresh install has it already and this subcommand only ever re-applies. It keeps a separate subcommand rather than folding into `install` because it fully does its own job (a label lives nowhere but the profile) and because its footprint is `DynamicProfiles/` alone, where `install` also rewrites `.zshrc` and the `$PATH` wrapper to whatever root it ran from. It is deliberately not named `install-*`: that prefix means the bootstrap (CMD-08, CMD-26).
+It is never a first-install step: `install` (CMD-08) writes the profile itself, through the same renderer, so a fresh install has it already and this subcommand only ever re-applies. It keeps a separate subcommand rather than folding into `install` because it fully does its own job (the parent's key bindings reach a pane only through the profile) and because its footprint is `DynamicProfiles/` alone, where `install` also rewrites `.zshrc` and the `$PATH` wrapper to whatever root it ran from. It is deliberately not named `install-*`: that prefix means the bootstrap (CMD-08, CMD-26).
 
 #### `CMD-24`
 
@@ -1027,7 +1027,7 @@ When invoked as `beacon-iterm uservar-batch <name>=<value> …`, the CLI shall p
 
 #### `CLI-14`
 
-When invoked as `beacon-iterm set-profile <name>`, the CLI shall switch the current session's profile via `OSC 1337 SetProfile=<name>`. The named profile must exist in iTerm2's DynamicProfiles directory; iTerm2 silently ignores unknown names, which the plugin treats as a fatal install-time misconfiguration rather than a runtime error. The plugin uses this to switch a session into the base `beacon-dev` profile (badge sizing + switcher keys) without making it iTerm2's default (§6.6).
+When invoked as `beacon-iterm set-profile <name>`, the CLI shall switch the current session's profile via `OSC 1337 SetProfile=<name>`. The named profile must exist in iTerm2's DynamicProfiles directory; iTerm2 silently ignores unknown names, which the plugin treats as a fatal install-time misconfiguration rather than a runtime error. The plugin uses this to switch a session into the `beacon` profile (badge sizing + switcher keys) without making it iTerm2's default (§6.6).
 
 #### `CLI-15`
 
@@ -1162,7 +1162,7 @@ The plugin distribution shall include a sourceable shell integration (`shell/bea
 
 #### `BADGE-02`
 
-The plugin shall be the sole writer of `beacon_project`. The shell integration shall not publish `beacon_project` from precmd or chpwd; the badge text follows intentional signals (user overrides via `set project`, SessionStart anchor via HOOK-08) rather than the user's current working directory. The status-bar user-vars (branch, project_full, url) remain cwd-driven and continue to be published by the shell integration on every prompt; the status bar is a different surface with a different contract.
+The plugin shall be the sole writer of `beacon_project`. The shell integration shall not publish `beacon_project` from precmd or chpwd; the badge text follows intentional signals (user overrides via `set project`, SessionStart anchor via HOOK-08) rather than the user's current working directory.
 
 #### `BADGE-03`
 
@@ -1242,7 +1242,7 @@ Rationale: another tool (a plugin that switches what a session is configured wit
 
 beacon 2.x laid out an iTerm2 status bar in its base profile: a project chip, the branch in one of four colors by sync state, the local path, and two action buttons (`↖ web`, `↗ code`) that read the pane's directory from a per-pane handoff file. 3.0 retires it. Inside Claude Code the status panel (STATUS-06) carries the same context and both actions, beside the session's own state, in any terminal; outside it, a plain shell pane keeps its tab and window title (TITLE-01).
 
-**STATUS-BAR-01, 02, 03, 05, 06, 07, 08, 09 (retired).** The status bar's profile activation, its fixed layout and spring, the hybrid branch slots (#20), the local-path chip, the profile isolation, the configurable `code` and `web` buttons, and their `statusbar.buttons.<name>` block. What outlives them: the branch's sync-state colors are the status panel's (THEME-03), the button commands are `buttons.<name>.cmd` with the same tokens (STATUS-06), and the profile isolation STATUS-BAR-06 asserted holds for every beacon profile (RENDER-05).
+**STATUS-BAR-01, 02, 03, 05, 06, 07, 08, 09 (retired).** The status bar's profile activation, its fixed layout and spring, the hybrid branch slots (#20), the local-path chip, the profile isolation, the configurable `code` and `web` buttons, and their `statusbar.buttons.<name>` block. What outlives them: the branch's sync-state colors are the status panel's (THEME-03), the button commands are `buttons.<name>.cmd` with the same tokens (STATUS-08), and the profile isolation STATUS-BAR-06 asserted holds for the one beacon profile (RENDER-07, §6.6).
 
 ### 4.5 Render orchestration (RENDER)
 

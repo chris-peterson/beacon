@@ -171,7 +171,7 @@ cli:
         For a tool that wants a corner of the pane: one line of its own text on
         the iTerm2 badge, in its own color if it names one, until it takes the
         text down. It shows whether or not the badge is turned on, and survives
-        a mode's profile swap.
+        the profile swap at engagement.
       commands: [badge]
     - name: The sessions view
       about: >-
@@ -233,7 +233,7 @@ cli:
       focusable.
     switch: >-
       Bound to Command-Option-] and Command-Option-[ in the beacon iTerm2
-      profiles, it raises the next or previous other session: the ones waiting
+      profile, it raises the next or previous other session: the ones waiting
       on you first, longest wait first, then the rest most recently active
       first. A run of presses within 30 seconds walks one list. Command-Option-/
       opens a list to choose from, as does a press whose session can't be

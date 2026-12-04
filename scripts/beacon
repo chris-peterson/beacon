@@ -2350,7 +2350,7 @@ def cmd_copy_url(_args):
     print(f"copied: {url}")
 
 
-# The status panel's two buttons and their defaults (STATUS-06). An empty
+# The status panel's two buttons and their defaults (STATUS-08). An empty
 # `web` cmd is not a missing value — it selects the `origin` remote's page,
 # which is the default the button ships with.
 #
@@ -2379,12 +2379,12 @@ def _button_cmd(name: str) -> str:
 
 
 def _code_launch_argv() -> list[str]:
-    """STATUS-BAR-07: the editor invocation for the `↗ code` button — its
+    """STATUS-08: the editor invocation for the code button — its
     configured `cmd`, shell-split, else a bare `code`."""
     return shlex.split(_button_cmd("code"))
 
 
-# Placeholders a button's `cmd` may position (STATUS-BAR-09). `{{` / `}}` are
+# Placeholders a button's `cmd` may position (STATUS-08). `{{` / `}}` are
 # literal braces, so a command needing one isn't locked out; `{}` (empty) is not
 # a placeholder, which keeps `find -exec … {} \;` working verbatim.
 STATUSBAR_CMD_TOKENS = ("dir", "project", "branch")
@@ -2394,7 +2394,7 @@ _CMD_TOKEN_RE = re.compile(r"\{\{|\}\}|\{([a-z_]+)\}")
 def _cmd_token_values(cwd: Path) -> dict:
     """The placeholder values for a click in `cwd`. Resolved here rather than
     persisted: a button is correct in a pane beacon isn't tracking, which is the
-    same reason the URL is resolved at click time (STATUS-BAR-08)."""
+    same reason the URL is resolved at click time (STATUS-08)."""
     return {
         "dir": str(cwd),
         "project": _project_name_at(cwd) or "",
@@ -2478,7 +2478,7 @@ def _resolve_editor(app: str) -> str | None:
 
 def cmd_open_code(args):
     """Open a directory in the configured editor. Backs the status panel's code
-    button (STATUS-06), which invokes this rather than launching the editor
+    button (STATUS-08), which invokes this rather than launching the editor
     itself: a hooks module's process has no interactive `PATH`, and resolving
     the binary is exactly what that costs. It also puts the config read at press
     time, so changing editors needs no reinstall."""
@@ -2489,7 +2489,7 @@ def cmd_open_code(args):
         sys.exit(f"editor not found: {argv[0]!r} is not on PATH, and your login "
                  f'shell could not find it either — set an absolute path in '
                  f'"buttons.code.cmd" in {_config_file()}')
-    # `{dir}` in the cmd means the user placed the path themselves (STATUS-BAR-09).
+    # `{dir}` in the cmd means the user placed the path themselves (STATUS-08).
     tail = [] if positioned else [target]
     try:
         r = subprocess.run([exe, *argv[1:], *tail], capture_output=True, timeout=20)
@@ -2503,7 +2503,7 @@ def cmd_open_code(args):
 
 def cmd_open_url(args):
     """Open the project page. Backs the status panel's web button
-    (STATUS-06) and is usable from any shell.
+    (STATUS-08) and is usable from any shell.
 
     Two paths, chosen by config. The button's `cmd` runs the user's own command
     in the target directory — the point being that plenty of people already have
@@ -3514,7 +3514,7 @@ def _watch_polling(since, interval):
 
 
 # The per-pane filename shapes the cache sweep collects. `url-*.txt` is the URL
-# handoff 2.0 retired (STATUS-BAR-08 resolves at click time now): no writer
+# handoff 2.0 retired (STATUS-08 resolves at click time now): no writer
 # creates one, but every pane that ran an earlier version left one behind and
 # nothing has ever collected them. Shapes are enumerated, not inferred, because
 # the cache dir also holds files the sweep must not touch — the retention stamp
@@ -4434,6 +4434,9 @@ def _systemd_unit_path() -> Path:
     return Path.home() / ".config" / "systemd" / "user" / "beacon-serve.service"
 
 
+# A service starts without the login shell's environment, so a DATA_DIR the user
+# chose through $BEACON_DATA_DIR or $XDG_STATE_HOME has to be carried in, or serve
+# reads the default dir while the hooks write the chosen one.
 def _render_launchd_plist(wrapper: Path, port: int, log: Path, errlog: Path) -> str:
     args = "".join(f"        <string>{a}</string>\n"
                    for a in (str(wrapper), "serve", "--port", str(port)))
@@ -4445,6 +4448,9 @@ def _render_launchd_plist(wrapper: Path, port: int, log: Path, errlog: Path) -> 
         '<dict>\n'
         f'    <key>Label</key>\n    <string>{SERVICE_LABEL}</string>\n'
         f'    <key>ProgramArguments</key>\n    <array>\n{args}    </array>\n'
+        '    <key>EnvironmentVariables</key>\n    <dict>\n'
+        f'        <key>BEACON_DATA_DIR</key>\n        <string>{DATA_DIR}</string>\n'
+        '    </dict>\n'
         '    <key>RunAtLoad</key>\n    <true/>\n'
         '    <key>KeepAlive</key>\n    <true/>\n'
         f'    <key>StandardOutPath</key>\n    <string>{log}</string>\n'
@@ -4459,6 +4465,7 @@ def _render_systemd_unit(wrapper: Path, port: int) -> str:
         "Description=beacon fleet dashboard (serve)\n"
         "After=default.target\n\n"
         "[Service]\n"
+        f"Environment=BEACON_DATA_DIR={DATA_DIR}\n"
         f"ExecStart={wrapper} serve --port {port}\n"
         "Restart=always\n"
         "RestartSec=2\n\n"
@@ -4847,9 +4854,7 @@ def _record_pane_tty() -> None:
 
 def _detect_branch_info(cwd: Path) -> tuple[str, str, str, str]:
     """Return (display, state, indicator, identity). Empty quad outside a repo.
-    identity is "default" (the repo's default branch) or "feature" (#20),
-    mirroring the shell's _beacon_branch_info so Claude-session and interactive
-    panes classify the branch identically."""
+    identity is "default" (the repo's default branch) or "feature" (#20)."""
     try:
         r = subprocess.run(
             ["git", "symbolic-ref", "--short", "HEAD"],
@@ -6288,8 +6293,8 @@ def apply(state: dict):
     # rather than the task line, where a bare " @ widget" has no antecedent to
     # attach to. The badge keeps the combined single-line form above; this is
     # the two-line surface saying the same thing with the break in the right
-    # place. Not folded into beacon_project, which the status-bar chip reads as
-    # the bare project name (STATUS-BAR-02).
+    # place. Not folded into beacon_project, which the badge reads as the bare
+    # project name (BADGE-01).
     location_text = f" @ {state['location']}" if state.get("location") else ""
     if location_text != prev.get("location") or (switched and location_text):
         _cli("uservar", "beacon_location", location_text)
@@ -7295,17 +7300,17 @@ def _status_panel_head() -> dict:
     record = _resolve_session(session_hash(), compute_branch=False, compute_route=False) or {}
     head = {key: record.get(key) for key in ("project", "task", "mode", "color_state")}
     head["mode"] = _status_panel_mode()
-    # The directory the status bar's `↗ code` opens: its handoff file is written
-    # from this same anchor (HOOK-08b), never the payload's drifting cwd.
+    # The directory the panel's code button opens (STATUS-08): the session's
+    # anchor (HOOK-08b), never the payload's drifting cwd.
     anchor = read_state("anchor.cwd")
     head.update(anchor_cwd=anchor, branch=None, branch_sync="", branch_slot=None, branch_url=None,
                 forge=None, code_label=_code_button_label())
     if not anchor or not Path(anchor).is_dir():
         return head
-    # Local git only, the reads the status-bar chips make: never a forge, since this beats every 15s.
+    # Local git only: never a forge, since this beats every 15s.
     display, state, indicator, identity = _detect_branch_info(Path(anchor))
     branch = display[len(indicator):].lstrip() if indicator else display
-    # The status bar's slot (#20), so the panel colors the branch as the chip does.
+    # The branch's sync slot (#20, THEME-03): the default branch recedes.
     slot = "default" if identity == "default" else state
     try:
         remote = _git_remote_url_normalized(Path(anchor))
@@ -9373,7 +9378,7 @@ def _build_parser() -> "argparse.ArgumentParser":
                          "app-wide iTerm2 layout prefs alone")
 
     sp = sub.add_parser("refresh-iterm-profiles",
-                        help="re-render the iTerm2 dynamic profiles (applies a changed button label)")
+                        help="re-render the iTerm2 dynamic profile (applies a key binding added to the parent profile)")
     sp.add_argument("--remigrate", action="store_true",
                     help="re-arm iTerm2's dynamic-profile migration where it "
                          "left a profile behind (quits + relaunches iTerm2)")
@@ -9529,16 +9534,17 @@ def _legacy_data_dirs() -> list[Path]:
     return sorted(found)
 
 
-def _copy_newer(src: Path, dst: Path, op: str) -> None:
-    """Copy each file in `src` whose copy in `dst` is missing or older, keeping
-    its mtime, which the activity window reads (WIP-03)."""
+def _copy_newer(src: Path, dst: Path, op: str, since: float = 0.0) -> None:
+    """Copy each file in `src` written after `since` whose copy in `dst` is
+    missing or older, keeping its mtime, which the activity window reads (WIP-03)."""
     if not src.is_dir():
         return
     _mkdir_private(dst)
     for f in src.iterdir():
         target = dst / f.name
         try:
-            if not f.is_file() or (target.exists() and target.stat().st_mtime >= f.stat().st_mtime):
+            if not f.is_file() or f.stat().st_mtime <= since or (
+                    target.exists() and target.stat().st_mtime >= f.stat().st_mtime):
                 continue
             shutil.copy2(f, target)
             os.chmod(target, _PRIVATE_FILE)
@@ -9547,6 +9553,7 @@ def _copy_newer(src: Path, dst: Path, op: str) -> None:
 
 
 LEGACY_ADOPTED = DATA_DIR / "adopted"
+_ADOPT_PASS = DATA_DIR / "adopt-pass"
 _ADOPT_LOCK = DATA_DIR / "adopting"
 _ADOPT_LOCK_STALE_SECONDS = 120
 
@@ -9560,9 +9567,14 @@ def _adopt_legacy_state(again: bool = False) -> None:
 
     Runs at the top of every invocation, and costs one stat once done. `serve`
     runs it `again` each minute, since a session started before the upgrade keeps
-    writing the old dir until it restarts; only files newer than DATA_DIR's copy
-    move, so a quiet old dir costs a directory listing."""
-    if LEGACY_ADOPTED.exists() and not again:
+    writing the old dir until it restarts; a quiet old dir costs a directory listing.
+
+    The repeat pass moves only state and cache written since the pass before it.
+    A file 3.0 deleted (a resumed mode, a forgotten session) still sits in the old
+    dir, and copying anything missing would bring it back each minute; and the log
+    is copied whole, so a 2.x write would replace 3.0's."""
+    first = not LEGACY_ADOPTED.exists()
+    if not first and not again:
         return
     _mkdir_private(DATA_DIR)
     try:
@@ -9576,11 +9588,27 @@ def _adopt_legacy_state(again: bool = False) -> None:
         return
     os.close(fd)
     try:
+        started = time.time()
+        since = 0.0
+        if not first:
+            try:
+                since = (_ADOPT_PASS if _ADOPT_PASS.exists() else LEGACY_ADOPTED).stat().st_mtime
+            except OSError:
+                pass
         sources = _legacy_data_dirs()
         for root in sources:
-            for src, dst in ((root / "state", STATE_DIR), (root / "cache", CACHE_DIR),
-                             (root / "logs", LOGS_DIR)):
-                _copy_newer(src, dst, "state.adopt")
+            pairs = [(root / "state", STATE_DIR), (root / "cache", CACHE_DIR)]
+            if first:
+                pairs.append((root / "logs", LOGS_DIR))
+            for src, dst in pairs:
+                _copy_newer(src, dst, "state.adopt", since)
+        # Stamped with the pass's start, so a 2.x write landing mid-pass is
+        # still newer than the next pass's floor. `adopted` keeps its own mtime:
+        # doctor reads it as the moment of the upgrade (_legacy_writers).
+        _write_private(_ADOPT_PASS, "")
+        os.utime(_ADOPT_PASS, (started, started))
+        if not first:
+            return
         _write_private(LEGACY_ADOPTED, "".join(f"{d}\n" for d in sources))
         # The record the 2.x env-less contexts read their dir from; nothing
         # reads it now.
