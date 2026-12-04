@@ -139,6 +139,13 @@ finished release kept its 🚀, its ribbon, and `releasing` in the footer.
 beacon now leaves the mode once anchor announces the published release. The
 release's link stays on the status lines, struck through as `released 🚀`.
 
+### An issue you file shows its title
+
+Issues on the status lines show only their number, since several share one
+line. An issue the session files with `/anchor:issue` is different: it gets a
+line of its own with its title, as soon as anchor announces it. Issues the
+session only picked up still share the bare line.
+
 ### Status line colors meet WCAG AA
 
 Every color beacon draws on the terminal now reaches a 4.5:1 contrast against
