@@ -6,7 +6,7 @@ The panel is a hooks module that loads with the plugin, so there's nothing to in
 
 ## The mode ribbon
 
-When you've declared a mode, the whole panel sits on that mode's hue, opening with its glyph and name in bold, then your note. Your next prompt lifts a pause.
+When you've declared a mode, the whole panel sits on that mode's hue: the top row leads as always, and the mode's glyph and name sit in bold under the project, beside your note. Your next prompt lifts a pause.
 
 | Mode | Ribbon | Footer |
 |:---|:---|:---|
@@ -60,7 +60,7 @@ Top to bottom is the order to merge in. **White is what you can merge now**; a C
 
 ![Two projects: storefront-web!41 and ledger-svc!12 at the margin, checkout-api!88 indented under them in gray because it waits on ledger-svc!12.](images/statusline-multi.png)
 
-A **stacked** CR, one whose branch is built on another CR's branch, hangs off it with `└`. A CR that depends on another (a forge dependency) is indented with no mark. The difference matters at merge time: a stack merges as its base does and gets retargeted when the base lands, while a dependency waits until the CR it depends on merges.
+A **stacked** CR, one whose branch is built on another CR's branch, hangs off it with `└`. Two stacks off one base fork with `├`, a `│` holding the column between them. A CR that depends on another (a forge dependency) is led by `↳`. The difference matters at merge time: a stack merges as its base does and gets retargeted when the base lands, while a dependency waits until the CR it depends on merges.
 
 ![A stack in one project: !30 extract color tokens, then └ !31 theme provider and └ !32 dark mode toggle in gray beneath it.](images/statusline-stack.png)
 
@@ -70,11 +70,11 @@ When the base merges, it moves to the delivered line, and the rest of the stack 
 
 ## Refs and projects
 
-A row in one project shows bare refs (`!41`, `#22`), the way you'd type them in that project:
+A row wholly in the session's own project shows bare refs (`!41`, `#22`), the way you'd type them in that project:
 
 ![One project: !41 PDP gallery redesign (closes #18), then the open issue #22.](images/statusline-single.png)
 
-Once the row spans two projects, every ref names its project (`storefront-web!41`), your own included, so a bare `!41` can't be mistaken for another repo's. A stacked CR drawn directly under its base stays bare, since a stack lives in one repo and the line above just named it.
+A row whose refs all sit in another project names it (`anchor#201`), since bare they'd read as the project in the top row. Once the row spans two projects, every ref names its project (`storefront-web!41`), your own included, so a bare `!41` can't be mistaken for another repo's. A stacked CR drawn directly under its base stays bare, since a stack lives in one repo and the line above just named it.
 
 ## How things get on the row
 
