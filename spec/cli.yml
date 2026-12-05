@@ -103,6 +103,9 @@ commands:
 - name: status-panel
   usages:
   - summary: '(internal) what the status panel draws for this session, as JSON: the head row and the status lines'
+    flags:
+    - name: --session
+      arg: ID
 - name: release
   usages:
   - summary: enter release mode (ship-it flow in progress) with an optional note
