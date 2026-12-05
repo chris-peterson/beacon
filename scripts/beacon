@@ -1402,6 +1402,11 @@ ANNOUNCED_ARTIFACT_KEYS = ("cr.merged", "issue.created", "release.created")
 # issue is open by definition — a merge is the one that has to be recorded.
 ANNOUNCED_DELIVERING_KEYS = ("cr.merged",)
 
+# The announced keys that end the phase a mode declares (HOOK-13a): the exit
+# HOOK-13's skill subscription enters from. A published release is the release
+# flow's last fact, and the deliverable it records keeps the link on the row.
+ANNOUNCED_MODE_EXITS = {"release.created": "release"}
+
 # tack's session lifecycle: which route this session is working (WIP-02), and
 # what its work closed with. These carry identity, not content — the route slug
 # and the tack ids — because everything the sessions view renders about a tack
@@ -1547,8 +1552,18 @@ def _read_announcements(payload: dict) -> None:
         _record_announced_cr(payload, announced_cr)
     for key, body in produced:
         _record_announced_artifact(key, body)
+    _leave_announced_mode(key for key, _ in produced)
     if announced_cr is not None or produced:
         _spawn_links_refresh()
+
+
+def _leave_announced_mode(keys) -> None:
+    """HOOK-13a: leave the mode an announced artifact ends, when the session
+    still holds it. Leaving a mode drops its note with it (RES-07); a mode the
+    session has since moved to is not this phase's to clear."""
+    held = read_mode()[0]
+    if any(ANNOUNCED_MODE_EXITS.get(key) == held for key in keys):
+        write_mode(DEV_MODE)
 
 
 def _carries_release(response) -> bool:
@@ -3879,12 +3894,17 @@ def _clip(text: str, width: int) -> str:
 
 def cmd_pick(args):
     """FOCUS-06: a full-screen, filterable list of every session, in the
-    terminal it runs in. `--json` prints the same list for the band's
-    `/beacon switch` (FOCUS-08), less the session asking."""
+    terminal it runs in. `--json` prints the same list for `/beacon switch`'s
+    pane (FOCUS-08), less the session asking: each row's two lines as the
+    terminal picker draws them, and the fields its filter reads."""
     if getattr(args, "json", False):
         here = session_hash()
-        print(json.dumps([{"hash": s["hash"], "label": _pick_label(s), "color_state": s.get("color_state")}
-                          for s in _pick_sessions() if s["hash"] != here]))
+        print(json.dumps([{
+            "hash": s["hash"], "label": _pick_label(s), "color_state": s.get("color_state"),
+            "glyph": _pick_glyph(s), "project": s.get("project"), "branch": s.get("branch"),
+            "task": s.get("task"), "note": (s.get("mode") or {}).get("note"),
+            "detail": _first_line(_pick_detail(s)), "age": _glance_age(s.get("age_seconds")),
+        } for s in _pick_sessions() if s["hash"] != here]))
         return
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         sys.exit("beacon pick needs an interactive terminal; use `beacon wip` in a pipe")
@@ -9139,7 +9159,7 @@ def cmd_install(_args):
     print()
 
     # Terminal-agnostic: the status panel draws in any terminal Claude Code runs in.
-    step("Claude Code status line")
+    step("Claude Code status panel")
     _retire_statusline()
     print("  ✓ the status panel draws beacon's lines above the prompt")
     print()

@@ -10,7 +10,7 @@
 
 </div>
 
-It surfaces which project, what task, and what's happening right now, so you can scan every session without focusing each one. It does this three ways:
+It surfaces which project, what task, and what's happening right now, so you can scan every session without focusing each one. Most of it works in any terminal Claude Code runs in; iTerm2 adds the tab:
 
 - a **sessions view** that reads across all your sessions and works in any terminal (`wip` / `watch` / `serve`): click a live session to focus its iTerm2 window
 - a **[status panel](/statusline)** in Claude Code's band above the prompt, in any terminal: the session's project, branch, and task, the change requests and issues it's working, and buttons for the project page and your editor
@@ -143,8 +143,8 @@ The sessions view reads session state and paints no pane, so it runs anywhere Py
 | Sessions view (`wip`, `watch`, `serve`, and the browser dashboard) | Any OS, any terminal (needs Python 3) |
 | Status panel above the prompt | Any OS, any terminal (needs Claude Code 2.1.287 or later) |
 | Per-pane painting (tab label, color, and mode glyph) | macOS + iTerm2 |
-| Switch sessions with Cmd+Option+] / [ / / | macOS + iTerm2 |
-| Click a dashboard card to raise its window | macOS + iTerm2 |
+| Pick a session from the keyboard (`beacon pick`) | Any OS, any terminal; ⌘K opens it in iTerm2, `beacon config pick-key` binds a key of your own |
+| Raise a session's window (`beacon pick`'s ↵, a dashboard card, the tab stack's `[ go ]`) | macOS + iTerm2 |
 | Always-on `serve` service | launchd (macOS), systemd (Linux); run `serve` yourself on Windows |
 
 ### On Windows or a non-iTerm terminal
@@ -194,7 +194,7 @@ The default is closed because the payload carries each session's most recent tur
 
 On macOS with iTerm2, beacon also paints each session's state onto its own pane: the **tab**, labeled with the project over its task, colored by what Claude is doing and marked with a glyph for the phase you declared. Inside the pane, the [status panel](/statusline) shows the declared mode as a ribbon in any terminal; the pane background stays your own profile's. The [sessions view](#sessions-view-any-terminal) gathers every session into one browser view; per-pane painting puts the state *on the pane*, so a glance across split panes or a row of tabs tells you which session needs you.
 
-**Cmd+Option+]** raises the next other session, the ones waiting on you first, and **Cmd+Option+[** the previous one. **Cmd+Option+/** opens a list to pick from. They're bound in beacon's iTerm2 profile, so they work in any beacon pane, with or without Claude running in it.
+**⌘K** at a zsh prompt opens [`beacon pick`](/cli?id=beacon-pick), and ↵ on a session raises its window. `beacon layout` adds the app-wide key binding that sends ⌘K to the shell, in place of Clear Buffer, which stays in the Edit menu.
 
 See **[Layout](/iterm/layout)** for the anatomy and the tab states.
 

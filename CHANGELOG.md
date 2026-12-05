@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+beacon 3.0 moves what it shows about a session out of iTerm2 and into Claude
+Code and the browser, so it no longer asks you to run iTerm2. The status
+panel, the modes, the sessions view, the tab stack, and `beacon pick` work the
+same in Ghostty, WezTerm, VS Code's terminal, or any terminal Claude Code runs
+in. What still needs iTerm2 is its tabs and windows: the tab's color, label,
+and mode glyph, raising a session's window, ⌘K, the tab strip's layout, and
+the opt-in badge. Nothing inside the pane is iTerm2's any more.
+
 ### beacon's lines move above the prompt, and the status bar and status line go (breaking)
 
 beacon 3.0 draws one panel in Claude Code's band above the prompt, in every
@@ -85,9 +93,12 @@ state directly, so it works without `beacon serve`.
 In iTerm2, ⌘K at a zsh prompt opens it: `beacon layout` adds an app-wide key
 binding that turns ⌘K into a sequence the shell integration binds, in place of
 ⌘K's Clear Buffer (still in the Edit menu). In another terminal, or for a key of
-your own, `beacon config pick-key` binds one in zsh, and a new shell picks it up. Inside a Claude Code session, `/beacon switch` shows the same list above
-the prompt, and `beacon focus <hash>` raises one session by its hash, as a
-click on a dashboard row does.
+your own, `beacon config pick-key` binds one in zsh, and a new shell picks it up.
+
+Inside a Claude Code session, `/beacon` opens the list in a pane beside the
+transcript (above the prompt when Claude Code isn't fullscreen). Type to narrow
+it, and Enter raises the first match; Down or Tab moves onto the rows. `beacon focus <hash>` raises
+one session by its hash, as a click on a dashboard row does.
 
 ### One list in the dashboard, by status or by recency
 
@@ -120,6 +131,13 @@ anything is running it.
 A CR that waits on another is led by `↳`, and a CR stacked on another hangs
 off it like a branch (`├`, `│`, `└`), so the two relations read apart at a
 glance.
+
+### Release mode automatically clears
+
+A session left `release` mode only when someone ran `beacon resume`, so a
+finished release kept its 🚀, its ribbon, and `releasing` in the footer.
+beacon now leaves the mode once anchor announces the published release. The
+release's link stays on the status lines, struck through as `released 🚀`.
 
 ### Status line colors meet WCAG AA
 
