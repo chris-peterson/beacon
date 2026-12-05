@@ -2627,8 +2627,8 @@ class TheStatusPanelDrawsThisSession(BeaconTest):
 
     def test_a_session_after_clear_sees_only_what_outlives_the_old_one(self):
         """STATUS-06: until the fresh start's wipe lands, the state is the
-        ended session's, so the session asking gets the project and branch
-        alone."""
+        ended session's, so the session asking gets the project, branch, and
+        buttons alone."""
         self.beacon.write_state("claude_session_id", "sess-old")
         self.beacon.write_state("anchor.project", "acme")
         self.beacon.write_state("override.task", "widgets")

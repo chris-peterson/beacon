@@ -7721,11 +7721,14 @@ def _status_panel_review() -> dict | None:
 
 
 def _status_panel_payload(asking: str | None = None) -> dict:
-    head = _status_panel_head()
     # After a `/clear` the pane's state is the ended session's until the fresh
     # start's hook wipes it (HOOK-08a), so the session asking sees only what
-    # outlives a conversation: the project, the branch, and the buttons.
+    # outlives a conversation: the project, the branch, and the buttons. The id
+    # is read before the head, which reads task and mode and then runs git: the
+    # hook writes the new id ahead of its wipe, so an id read after the head
+    # could match while the task and mode read were still the old session's.
     recorded = read_state("claude_session_id")
+    head = _status_panel_head()
     if asking and recorded and asking != recorded:
         return {**head, "task": None, "mode": None, "review": None, "lines": []}
     review = _status_panel_review()
@@ -9704,7 +9707,7 @@ def _build_parser() -> "argparse.ArgumentParser":
                              "the head row and the status lines")
     sp.add_argument("--session", metavar="ID",
                     help="the Claude session asking; state written for another answers "
-                         "only the project and branch")
+                         "only the project, the branch, and the buttons")
 
     sp = sub.add_parser("release",
                         help="enter release mode (ship-it flow in progress) with an optional note")
