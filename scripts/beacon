@@ -1684,7 +1684,7 @@ def _publish_announced_link() -> None:
 
     Resolved against the session's anchor, not the announcing tool's cwd: a CR
     announced in an unrelated checkout must not take over this session's link,
-    and `_announced_cr_url`'s root guard is what decides."""
+    and `_announced_root_speaks_for` is what decides."""
     anchored = read_state("anchor.cwd")
     if not anchored:
         return
@@ -1779,7 +1779,7 @@ def _announced_cr_url(cwd: Path) -> tuple[str, str]:
     if not uri or not root:
         return "", ""
     try:
-        if str(find_project_root(cwd)) != root:
+        if not _announced_root_speaks_for(root, cwd):
             return "", ""
     except OSError:
         return "", ""
@@ -1788,6 +1788,21 @@ def _announced_cr_url(cwd: Path) -> tuple[str, str]:
         ref = _CR_URL_RE.search(uri)
         label = "#" + ref.group(0).rsplit("/", 1)[-1] if ref else ""
     return uri, label
+
+
+def _announced_root_speaks_for(root: str, cwd: Path) -> bool:
+    """Whether a CR announced from `root` speaks for a session resolving at `cwd`.
+
+    The same project, or any checkout below a directory that is itself in no
+    project: a session started from a workspace folder (`~/src/acme`, holding
+    a checkout per repo) has no link of its own to protect, and the checkout it
+    opened a CR in is the work it is about. A cwd inside a project keeps the
+    strict match, so a CR the agent opened after wandering into a sibling
+    checkout does not take over the anchored project's link."""
+    anchored = find_project_root(cwd)
+    if str(anchored) == root:
+        return True
+    return _project_root(cwd) is None and anchored in Path(root).parents
 
 
 def read_activity() -> str:
