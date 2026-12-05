@@ -6,7 +6,7 @@ Coming from 2.x? [Migrating from 2.x](#migrating-from-2x) lists what to do, whic
 
 ## The status panel
 
-One panel sits above the prompt in every session, with nothing to turn on. Its top row names the session's project, its branch (colored by how it sits against its upstream, and linked to its page when it has one), and its task. Under that are the lines the status line used to carry: what the session shipped, and the change requests and issues it's working. Two buttons at the end of the top row open the project page and the session's directory in your editor; `w` and `c` press them once the panel has focus.
+One panel sits above the prompt in every session, with nothing to turn on. Its top row names the session's project, its branch (colored by how it sits against its upstream, and linked to its page when it has one), and its task. Under that are the lines the status line used to carry: what the session shipped, and the change requests and issues it's working. Two buttons at the end of the top row open the project page and the session's directory in your editor.
 
 It replaces both the status line row and the iTerm2 status bar, and it works the same in Ghostty, WezTerm, VS Code's terminal, or anything else that runs Claude Code. See [the status panel](/statusline).
 
@@ -32,9 +32,9 @@ A mode you declare (`pause`, `release`, `done`) now opens the panel with a bar i
 
 ## The tab stack: every session's status panel, on top
 
-The dashboard's **tab stack** button (Chrome and Edge) opens a small window that stays on top of everything else. It holds every session the dashboard shows, in the same order, each drawn the way Claude Code draws that session's status panel above its prompt: the mode's bar in its color, the project, branch, and task with `[ ↖ github ]` and `[ code ↗ ]`, and the change requests and issues underneath. Through 2.x this window was the pop-out, and it started with only the sessions waiting on you.
+The dashboard's **tab stack** button (Chrome and Edge) opens a small window that stays on top of everything else. It holds every session the dashboard shows, in the same order, each drawn the way Claude Code draws that session's status panel above its prompt: a mode's hue under the whole tile, the project, branch, and task with `code .` and `web →`, and the change requests and issues underneath. Through 2.x this window was the pop-out, and it started with only the sessions waiting on you.
 
-Both list the sessions with no headings, in **status** order: waiting on you, then working, then idle, then paused and finished sessions below a rule, on a darker ground. The sort switch in the top line shows which order is in force; click `recency` for newest first whatever the state, and the browser remembers your choice. Each tile adds the session's activity dot, its age, and `[ go ]` to raise its window. Click a tile's top row to show its latest turn, with its links as clickable labels rather than addresses. A paused or finished session gets a thin bar and dimmer text, so it recedes behind the ones still working.
+Both list the sessions with no headings, in **status** order: waiting on you, then working, then idle, then paused and finished sessions below a rule, on a darker ground. The sort switch in the top line shows which order is in force; click `recency` for newest first whatever the state, and the browser remembers your choice. Each tile adds the session's activity dot, its age, and `go` to raise its window. Click a tile's top row to show its latest turn, with its links as clickable labels rather than addresses. A paused or finished session folds to one dimmed line, so it recedes behind the ones still working.
 
 ![The tab stack: one column of status panels, the waiting sessions first, each with its project, branch, task, and buttons, and a purple bar over each paused session.](images/demo-popout.png ':size=480')
 

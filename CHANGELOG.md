@@ -10,8 +10,7 @@ project, its branch (colored by how it sits against its upstream, marked
 ahead or behind, and a link to its page when it has one), its task, and the
 lines the status line used to carry: what shipped, and the open change
 requests and issues. Two buttons at the end of the top row, `code .` and
-`web →`, open the session's directory in your editor and the project page; `c`
-and `w` press them with the band focused. It shows this session only. It needs Claude Code 2.1.287 or later.
+`web →`, open the session's directory in your editor and the project page. It shows this session only.
 
 What it replaces:
 
@@ -32,9 +31,9 @@ Run `/beacon:install-beacon` in a Claude Code session once after updating.
 ### Modes show in the panel, and leave your pane alone (breaking)
 
 A declared mode now shows in the status panel in any terminal, not by
-repainting the pane in iTerm2. `pause`, `release`, and `done` open the panel
-with a bar in the mode's own hue carrying its glyph, its name, and your note,
-and three rows of the same hue close the panel underneath. The mode's name also joins
+repainting the pane in iTerm2. `pause`, `release`, and `done` set the whole
+panel on the mode's own hue, opening with its glyph, its name, and your note.
+The mode's name also joins
 the labels at the right of Claude Code's footer, so it still shows with the
 panel collapsed. `retro` has no bar: its glyph leads the panel's top row and
 its note takes the first line, as before. The bar's text meets WCAG AA on
@@ -63,15 +62,15 @@ names a 2.x install still running beside it.
 
 The dashboard's pop-out is now the tab stack: the small always-on-top window
 holds every session the dashboard shows, in the same order, each drawn the way
-Claude Code draws its status panel above the prompt: the mode's bar in its
-color, the project, branch, and task with `[ code . ]` and `[ web → ]`, and
+Claude Code draws its status panel above the prompt: a mode's hue under the
+whole tile, the project, branch, and task with `code .` and `web →`, and
 the change requests and issues underneath. It no longer starts with only the
 waiting sessions and grows as others show activity. Each tile adds the
-session's activity dot, its age, and `[ go ]` to raise its window, and each
+session's activity dot, its age, and `go` to raise its window, and each
 button says what it does the moment you hover it. Click a tile's top row to see
 its latest turn, with links shown as their labels and clickable. A paused or
-finished session gets a thin bar and dimmer text, so it recedes behind the ones
-still working.
+finished session folds to one dimmed line, so it recedes behind the ones still
+working.
 
 ### ⌘K opens a list of every session
 

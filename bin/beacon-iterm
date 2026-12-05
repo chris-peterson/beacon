@@ -654,12 +654,44 @@ def _current(spec) -> str | None:
     return _read_default(spec["key"])
 
 
-def _defaults_write_args(spec) -> list[str]:
+ITERM_DEFAULT_GLOBAL_KEY_MAP = "/Applications/iTerm.app/Contents/Resources/DefaultGlobalKeyMap.plist"
+
+
+def _global_key_map_seed() -> dict:
+    """iTerm2's stock global bindings when the user's prefs hold no
+    `GlobalKeyMap`, else nothing. iTerm2 reads the bundled defaults only while the
+    key is unset, so a `-dict-add` onto an unset key would leave ⌘K as the only
+    global binding and drop the stock scrolling and tab keys."""
+    import plistlib
+    import subprocess
+
+    try:
+        r = subprocess.run(["defaults", "export", "com.googlecode.iterm2", "-"],
+                           capture_output=True, timeout=5)
+        if r.returncode == 0 and "GlobalKeyMap" in plistlib.loads(r.stdout):
+            return {}
+        with open(ITERM_DEFAULT_GLOBAL_KEY_MAP, "rb") as f:
+            return plistlib.loads(f.read())
+    except Exception:
+        return {}
+
+
+def _plist_fragment(value) -> str:
+    import plistlib
+
+    xml = plistlib.dumps(value, fmt=plistlib.FMT_XML).decode()
+    return xml[xml.index("<plist version=\"1.0\">") + len("<plist version=\"1.0\">"):xml.rindex("</plist>")].strip()
+
+
+def _defaults_write_args(spec, seed: dict | None = None) -> list[str]:
     if spec["type"] == "keymap":
-        # One entry added to the dictionary, so the user's other bindings stay.
+        # One entry added to the dictionary, so the user's other bindings stay,
+        # after iTerm2's stock ones when the dictionary doesn't exist yet (`seed`).
         # The value as iTerm2 writes a binding it was given in Settings.
         text = spec["want"].removeprefix("send ESC ")
-        return ["-dict-add", spec["entry"],
+        stock = [arg for entry, binding in (seed or {}).items() if entry != spec["entry"]
+                 for arg in (entry, _plist_fragment(binding))]
+        return ["-dict-add", *stock, spec["entry"],
                 f"<dict><key>Action</key><integer>{_SEND_ESCAPE_SEQUENCE}</integer>"
                 "<key>Apply Mode</key><integer>0</integer>"
                 "<key>Escaping</key><integer>2</integer>"
@@ -689,8 +721,9 @@ def _apply_layout(specs, relaunch: bool = True) -> None:
     import subprocess
 
     for s in specs:
+        seed = _global_key_map_seed() if s["type"] == "keymap" else None
         r = subprocess.run(["defaults", "write", "com.googlecode.iterm2",
-                            s["key"], *_defaults_write_args(s)],
+                            s["key"], *_defaults_write_args(s, seed)],
                            capture_output=True, text=True, timeout=10)
         ok = "wrote" if r.returncode == 0 else f"FAILED: {r.stderr.strip()}"
         print(f"  {ok}: {s['key']} = {s['want']}")

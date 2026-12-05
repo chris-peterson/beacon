@@ -2668,6 +2668,8 @@ class PickOrdersAndFilters(BeaconTest):
         age = self.beacon._glance_age
         self.assertEqual([age(5), age(720), age(3 * 3600), age(86400), age(3 * 86400)],
                          ["<1 min", "~12 min", "~3 hr", "~1 day", "~3 days"])
+        # The tab stack's pipAge rounds, so 1h36m reads ~2 hr in both.
+        self.assertEqual([age(5760), age(3580)], ["~2 hr", "~1 hr"])
 
     def test_a_label_leads_with_the_tabs_glyph(self):
         label = self.beacon._pick_label
@@ -2855,17 +2857,6 @@ class AReviewBlockHoldsTheSession(BeaconTest):
                 self._block()
                 drop()
                 self.assertIsNone(self.beacon.read_review_block())
-
-    def test_the_status_line_names_the_target_in_place_of_its_rows(self):
-        self.beacon.write_mode("pause", "back after standup")
-        self._block()
-        out = self._statusline()
-        self.assertEqual(out, f"{self.beacon.BLOCKED_TITLE_LEADS['review']}{self.TARGET}\n")
-
-    def test_a_change_request_target_is_a_link(self):
-        url = "https://x.test/acme/widget/pull/7"
-        self._block(url)
-        self.assertIn(self.beacon._osc8(url, url), self._statusline())
 
     def test_the_status_line_returns_when_it_ends(self):
         self.beacon.write_mode("pause", "back after standup")
@@ -8280,6 +8271,24 @@ class ConfigureLayoutAudit(unittest.TestCase):
         code, out = self._run(drifted)
         self.assertEqual(code, 1)
         self.assertIn("GlobalKeyMap", out)
+
+    def test_cmd_k_on_an_unset_key_map_keeps_iterms_stock_bindings(self):
+        """iTerm2 reads its bundled global bindings only while `GlobalKeyMap` is
+        unset, so the first write carries them ahead of ⌘K."""
+        row = next(s for s in self.iterm.RECOMMENDED_LAYOUT if s["type"] == "keymap")
+        stock = {"0xf729-0x100000": {"Action": 5, "Text": ""}}
+        args = self.iterm._defaults_write_args(row, stock)
+        self.assertEqual(args[:2], ["-dict-add", "0xf729-0x100000"])
+        self.assertIn("<integer>5</integer>", args[2])
+        self.assertEqual(args[3], row["entry"])
+        self.assertEqual(self.iterm._defaults_write_args(row, {})[:2], ["-dict-add", row["entry"]])
+        unset = subprocess.CompletedProcess([], 0, stdout=plistlib.dumps({"HideTab": False}), stderr=b"")
+        with mock.patch("subprocess.run", return_value=unset), \
+                mock.patch("builtins.open", mock.mock_open(read_data=plistlib.dumps(stock))):
+            self.assertEqual(self.iterm._global_key_map_seed(), stock)
+        held = subprocess.CompletedProcess([], 0, stdout=plistlib.dumps({"GlobalKeyMap": {}}), stderr=b"")
+        with mock.patch("subprocess.run", return_value=held):
+            self.assertEqual(self.iterm._global_key_map_seed(), {})
 
     def test_tab_bar_stays_visible_at_one_tab(self):
         # A single-pane window is where most sessions live, and iTerm2 hides the

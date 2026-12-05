@@ -3808,13 +3808,16 @@ def _glance_age(secs: int | None) -> str:
     """An age rounded to what a glance needs, as the tab stack rounds it (WIP-19)."""
     if secs is None:
         return ""
-    if secs < 60:
+    # Halves round up, as Math.round does; Python's round() takes them to even.
+    minutes = int(secs / 60 + 0.5)
+    if minutes < 1:
         return "<1 min"
-    if secs < 3600:
-        return f"~{secs // 60} min"
-    if secs < 86400:
-        return f"~{secs // 3600} hr"
-    days = secs // 86400
+    if minutes < 60:
+        return f"~{minutes} min"
+    hours = int(secs / 3600 + 0.5)
+    if hours < 24:
+        return f"~{hours} hr"
+    days = int(secs / 86400 + 0.5)
     return f"~{days} day" + ("" if days == 1 else "s")
 
 
@@ -7274,17 +7277,6 @@ def _statusline_mode_segment() -> str:
             f"{_emphasize(note, _EMPHASIS_SGR)}\033[0m")
 
 
-def _statusline_review_line(review: dict) -> str:
-    """STATUS-04: what the session is blocked on a review of, led by the
-    tab's own `👀`. A URL is a link to itself, left whole; a path is printed as
-    given, since which checkout it sits in is the question it answers."""
-    target = review["target"]
-    lead = BLOCKED_TITLE_LEADS[REVIEW_KIND]
-    if re.match(r"^https?://", target):
-        return f"{lead}{_osc8(_safe_uri(target), _display_safe(target, limit=None))}"
-    return f"{lead}{_display_safe(target, limit=None)}"
-
-
 def _statusline_link_segment(entries: list[dict]) -> str:
     """STATUS-02/03: the deliverables this session has touched, each a
     clickable OSC-8 link, led by its project once the row spans two
@@ -7636,7 +7628,8 @@ def cmd_status_panel(_args):
 def _status_panel_review() -> dict | None:
     """STATUS-04: a held review as the panel draws it, a row like a mode's: the
     `👀` glyph and label, then the target, a URL linked to itself. Neither form
-    is shortened, for the reason the status line gives."""
+    is shortened: which checkout a path sits in is the question it answers. Its
+    presence empties the status lines (`_status_panel_payload`)."""
     review = read_review_block()
     if not review:
         return None
@@ -7664,9 +7657,6 @@ def _status_lines(mode_note: bool = True) -> list[str]:
     # why, what it has shipped, then the open work split by kind. Shipping is
     # rare, and burying it among the open refs is what made it unreadable on a
     # shared row.
-    review = read_review_block()
-    if review:
-        return [_statusline_review_line(review)]
     links = _read_links()
     entries = _row_entries(links)
     qualify = _row_spans_projects(entries, links)
