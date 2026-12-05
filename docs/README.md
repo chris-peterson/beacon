@@ -14,7 +14,8 @@ It surfaces which project, what task, and what's happening right now, so you can
 
 - a **sessions view** that reads across all your sessions and works in any terminal (`wip` / `watch` / `serve`): click a live session to focus its iTerm2 window
 - a **[status panel](/statusline)** in Claude Code's band above the prompt, in any terminal: the session's project, branch, and task, the change requests and issues it's working, and buttons for the project page and your editor
-- **per-pane painting in iTerm2**: a labeled tab, colored by what Claude is doing and marked by the phase you declared, and keys that switch to the session that needs you
+- **per-pane painting in iTerm2**: a labeled tab, colored by what Claude is doing and marked by the phase you declared
+- **[`beacon pick`](/cli?id=beacon-pick)**, a picker ⌘K opens at a zsh prompt in iTerm2: type to find a session, ↵ to raise it
 
 > [!TIP]
 > Coming from beacon 2.x? [What's new in 3.0](/whats-new) covers the panel, modes, and the one command to run after updating.
@@ -159,7 +160,7 @@ That's the full sessions view: the bundled dashboard, plus `beacon wip` and `bea
 
 - **`beacon wip`**: a snapshot of active work streams, grouped by the [tack](https://github.com/chris-peterson/tack) route each session is bound to. `--json` emits the machine-readable payload; `--since` / `--all` set the window.
 - **`beacon watch`**: a live, in-place view with the most-recently-active session on top, so a pane that starts working rises to the head. `q` to quit. Use it to scan your own sessions.
-- **`beacon serve`**: a bundled reference dashboard served at `http://127.0.0.1:8787/`, with its data at `/wip.json` (loopback only). Open the URL in any browser to see your sessions. The page polls `/wip.json` and renders one card per session. It also accepts three mutating actions the dashboard drives: `POST /focus` raises a session's iTerm2 window when its card is clicked, `POST /forget` deletes a session's state when you dismiss a timed-out card (the `beacon forget <hash>` verb does the same from the CLI), and `POST /open` presses a session's web or code button from the pop-out, which reads each tile from `GET /panel/<hash>`. To keep it always running, see [the always-on service](#always-on-serve-service-optional) below.
+- **`beacon serve`**: a bundled reference dashboard served at `http://127.0.0.1:8787/`, with its data at `/wip.json` (loopback only). Open the URL in any browser to see your sessions. The page polls `/wip.json` and renders one card per session. It also accepts three mutating actions the dashboard drives: `POST /focus` raises a session's iTerm2 window when its card is clicked, `POST /forget` deletes a session's state when you dismiss a timed-out card (the `beacon forget <hash>` verb does the same from the CLI), and `POST /open` presses a session's web or code button from the tab stack, which reads each tile from `GET /panel/<hash>`. To keep it always running, see [the always-on service](#always-on-serve-service-optional) below.
 
   The bundled dashboard (`dashboard/index.html`) is a self-contained starting point: no build, no dependencies. Clone and restyle it, or point your own dashboard at the same `/wip.json` + `/panel` + `/focus` + `/forget` + `/open` contract; both work from any browser regardless of the session's terminal.
 
@@ -185,7 +186,7 @@ The unit runs `beacon serve` via the `~/.local/bin/beacon` wrapper, so a plugin 
 beacon config origins add https://your-dashboard.example
 ```
 
-`beacon config origins` lists what's allowed, and `remove` takes one off. The list lives under `focus_origins` in `~/.config/beacon/config.json`, and it covers the whole service: polling `/wip.json`, expanding a card (`/turn/<hash>`), the project icons, the pop-out's status panels (`/panel/<hash>`) and their web and code buttons (`/open`), and the focus and dismiss buttons. `serve` reads it at startup, so restart it after a change (`beacon serve install` restarts the always-on unit). The config persists across reinstalls.
+`beacon config origins` lists what's allowed, and `remove` takes one off. The list lives under `focus_origins` in `~/.config/beacon/config.json`, and it covers the whole service: polling `/wip.json`, expanding a card (`/turn/<hash>`), the project icons, the tab stack's status panels (`/panel/<hash>`) and their web and code buttons (`/open`), and the focus and dismiss buttons. `serve` reads it at startup, so restart it after a change (`beacon serve install` restarts the always-on unit). The config persists across reinstalls.
 
 The default is closed because the payload carries each session's most recent turn (your prompts and Claude's replies, across every session on the machine), and `serve install` keeps the listener up all day. An unlisted page gets a `403`, and so does a request naming a non-loopback host in its `Host` header, whatever origin it claims. The bundled dashboard at `http://127.0.0.1:8787/` is same-origin and needs none of this.
 
