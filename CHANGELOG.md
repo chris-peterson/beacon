@@ -95,12 +95,9 @@ binding that turns ⌘K into a sequence the shell integration binds, in place of
 ⌘K's Clear Buffer (still in the Edit menu). In another terminal, or for a key of
 your own, `beacon config pick-key` binds one in zsh, and a new shell picks it up.
 
-Inside a Claude Code session the same keys work: ⌘K, or `ctrl+x s` in any
-terminal, opens the list in a pane beside the transcript (above the prompt
-when Claude Code isn't fullscreen). Type to narrow it, and Enter raises the
-first match; Down or Tab moves onto the rows. `beacon install` adds both keys
-to `~/.claude/keybindings.json` and leaves alone a key you've bound to
-something else; `/beacon` opens the same pane. `beacon focus <hash>` raises
+Inside a Claude Code session, `/beacon` opens the list in a pane beside the
+transcript (above the prompt when Claude Code isn't fullscreen). Type to narrow
+it, and Enter raises the first match; Down or Tab moves onto the rows. `beacon focus <hash>` raises
 one session by its hash, as a click on a dashboard row does.
 
 ### One list in the dashboard, by status or by recency

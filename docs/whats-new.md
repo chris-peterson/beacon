@@ -54,7 +54,7 @@ Press **⌘K** at a zsh prompt in iTerm2 and [`beacon pick`](/cli?id=beacon-pick
 
 It reads session state directly, so it works with `beacon serve` stopped. ⌘K comes from an app-wide iTerm2 key binding `beacon layout` adds, since a Command chord never reaches the shell; it takes the place of Clear Buffer, which stays in the Edit menu. In another terminal, or for a key of your own, `beacon config pick-key` binds one in zsh (`^[p` for Option-P); `exec zsh` picks up the change, and `beacon pick` typed at the prompt always works. For a key that works from any app, give an iTerm2 hotkey window's profile `beacon pick` as its text to send at start.
 
-The same keys work inside a Claude Code session: **⌘K**, or **`ctrl+x s`** in any terminal, opens the list in a pane beside the transcript, or above the prompt when Claude Code isn't fullscreen. Type to narrow it and press ↵ to raise the first match, or ↓ / Tab onto the rows; Esc closes it. `beacon install` adds both keys to `~/.claude/keybindings.json`, leaving alone either one you've bound to something else, and `/beacon` opens the same pane.
+Inside a Claude Code session, **`/beacon`** opens the list in a pane beside the transcript, or above the prompt when Claude Code isn't fullscreen. Type to narrow it and press ↵ to raise the first match, or ↓ / Tab onto the rows; Esc closes it.
 
 ## What still needs iTerm2
 
@@ -64,7 +64,7 @@ Everything iTerm2 still does is about its tabs and windows, which only iTerm2 le
 |:---|:---|
 | The **tab**: its color for what Claude is doing, its `project` over `task` label, and the mode's glyph | the panel carries the mode, and the sessions view the color |
 | **Raising a session's window**: ↵ in `beacon pick`, a dashboard card, the tab stack's `[ go ]` | the list still shows every session; switch to it yourself |
-| **⌘K** opening `beacon pick` | `ctrl+x s` inside Claude Code; at a shell, `beacon config pick-key` binds a zsh key of your own, or type `beacon pick` |
+| **⌘K** opening `beacon pick` | `/beacon` inside Claude Code; at a shell, `beacon config pick-key` binds a zsh key of your own, or type `beacon pick` |
 | The tab strip's **layout** (`beacon layout`, the `tab.*` and `pane-title-bar` settings) | not needed: the panel and the sessions view have no layout of their own |
 | The **badge**, off by default | the panel names the project, and the sessions view the activity |
 
@@ -91,7 +91,6 @@ Check the rest against your setup:
 
 | If you… | Then |
 |:---|:---|
-| sync `~/.claude/keybindings.json` from somewhere else | add `"cmd+k": "command:beacon"` and `"ctrl+x s": "command:beacon"` to its `Chat` context there, or the switcher keys go missing at the next sync. `beacon doctor` says whether they're bound. |
 | sync `~/.claude/settings.json` from somewhere else | remove the `statusLine` that runs `beacon statusline` there too, or the row comes back and repeats the panel's lines. `beacon doctor` flags one that's still set. |
 | set `statusbar.buttons.<name>.cmd` in `~/.config/beacon/config.json` | move it to `buttons.<name>.cmd`. beacon no longer reads the old key. Button labels are no longer configurable: the panel labels each button by what it opens. |
 | named the `beacon-dev` profile in a script, an AppleScript, or a key binding | use `beacon`. The profile keeps its GUID, so iTerm2's default-profile setting and existing windows follow it on their own. |
