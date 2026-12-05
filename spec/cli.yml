@@ -100,9 +100,12 @@ commands:
       repeatable: true
     flags:
     - name: --clear-screen
-- name: statusline
+- name: status-panel
   usages:
-  - summary: '(internal) Claude Code status-line provider: the mode note + deliverable links'
+  - summary: '(internal) what the status panel draws for this session, as JSON: the head row and the status lines'
+    flags:
+    - name: --session
+      arg: ID
 - name: release
   usages:
   - summary: enter release mode (ship-it flow in progress) with an optional note
@@ -155,7 +158,7 @@ commands:
     - name: --skip-layout
 - name: refresh-iterm-profiles
   usages:
-  - summary: re-render the iTerm2 dynamic profiles (applies a changed button label)
+  - summary: re-render the iTerm2 dynamic profile (applies a changed setting it carries)
     flags:
     - name: --remigrate
 - name: layout
@@ -168,9 +171,9 @@ commands:
       arg: KEYS
 - name: config
   usages:
-  - summary: 'show or change the user config: tab.style, tab.look, tab.indent, tab.font-size, tab.vertical-padding, pane-title-bar, iterm-notifications, auto-pause, origins'
+  - summary: 'show or change the user config: tab.style, tab.look, tab.indent, tab.font-size, tab.vertical-padding, pane-title-bar, iterm-notifications, pick-key, auto-pause, origins'
     args:
-    - name: tab|tab.style|tab.look|tab.indent|tab.indent.1|tab.indent.2|tab.font-size|tab.vertical-padding|pane-title-bar|iterm-notifications|auto-pause|origins
+    - name: tab|tab.style|tab.look|tab.indent|tab.indent.1|tab.indent.2|tab.font-size|tab.vertical-padding|pane-title-bar|iterm-notifications|pick-key|auto-pause|origins
       choices:
       - tab
       - tab.style
@@ -182,6 +185,7 @@ commands:
       - tab.vertical-padding
       - pane-title-bar
       - iterm-notifications
+      - pick-key
       - auto-pause
       - origins
       optional: true
@@ -193,13 +197,13 @@ commands:
   - summary: copy the resolved URL to the clipboard via pbcopy
 - name: open-url
   usages:
-  - summary: 'open the project page (config: statusbar.buttons.web.cmd)'
+  - summary: 'open the project page (config: buttons.web.cmd)'
     args:
     - name: dir
       optional: true
 - name: open-code
   usages:
-  - summary: 'open a directory in the configured editor (config: statusbar.buttons.code.cmd)'
+  - summary: 'open a directory in the configured editor (config: buttons.code.cmd)'
     args:
     - name: dir
       optional: true
@@ -249,6 +253,16 @@ commands:
   - summary: remove per-session state for one session, by its per-pane hash
     args:
     - name: hash
+- name: focus
+  usages:
+  - summary: raise the iTerm2 window holding a session, by its per-pane hash
+    args:
+    - name: hash
+- name: pick
+  usages:
+  - summary: choose a session from a filterable list and raise it (Enter raises, Option-W / Option-C open its project page / directory)
+    flags:
+    - name: --json
 - name: drop
   usages:
   - summary: remove one deliverable from this session's status-line row

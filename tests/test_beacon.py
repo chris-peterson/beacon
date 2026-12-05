@@ -33,7 +33,7 @@ BEACON_PATH = REPO_ROOT / "scripts" / "beacon"
 
 
 def _load_beacon(data_dir: Path):
-    os.environ["CLAUDE_PLUGIN_DATA"] = str(data_dir)
+    os.environ["BEACON_DATA_DIR"] = str(data_dir)
     os.environ["CLAUDE_PLUGIN_ROOT"] = str(REPO_ROOT)
     os.environ["ITERM_SESSION_ID"] = "test-session"
     # Keep the user config out of the run in both directions: the suite must not
@@ -51,6 +51,9 @@ def _load_beacon(data_dir: Path):
     spec = importlib.util.spec_from_loader("beacon", loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
+    # A test that runs `main` must never adopt the developer's own pre-3.0
+    # state into the run (§6.2).
+    module.LEGACY_DATA_ROOT = data_dir / "no-legacy-installs"
     return module
 
 
@@ -65,7 +68,6 @@ def _uservar_emits(calls, slot):
 PROFILE_SUBSTITUTIONS = {
     "__BEACON_SCRIPT__": "/x/scripts/beacon",
     "__BEACON_PYTHON__": "/x/python3",
-    "__BEACON_CACHE_DIR__": "/x/cache",
     "__BEACON_WEB_LABEL__": "↖ web",
     "__BEACON_CODE_LABEL__": "↗ code",
 }
@@ -272,15 +274,15 @@ class CmdSetPropagatesToBadge(BeaconTest):
 class ApplyEmitsBaseProfileAndColor(BeaconTest):
     """RENDER-04 / §6.6: the first render switches into the base `beacon`
     profile and sets the badge format; for idle / working / blocked, state color is
-    delivered by OSC badge-color/tab-color with no per-state profile (paused is
-    the one exception — see PausedSwapsProfile, RENDER-05). Every render repaints
+    delivered by OSC badge-color/tab-color with no per-state profile, and no
+    mode swaps one either (RENDER-05). Every render repaints
     the color, so a wipe beacon did not cause recovers on the next hook."""
 
     def test_first_render_switches_base_profile_and_sets_ready_color(self):
         self.beacon.apply({**_base_state(), "activity": "idle"})
 
-        self.assertIn(("set-profile", "beacon-dev"), self.cli_calls,
-                      "First render must switch into the base beacon-dev profile")
+        self.assertIn(("set-profile", "beacon"), self.cli_calls,
+                      "First render must switch into the beacon profile")
         self.assertIn(("badge-color", self.beacon.COLOR_PALETTE["idle"]), self.cli_calls)
         self.assertIn(("tab-color", self.beacon._tab_hex("idle")), self.cli_calls)
 
@@ -338,15 +340,20 @@ class WindowTitleSetName(BeaconTest):
             "first render (a swap) must set the session name to the badge template",
         )
 
-    def test_mode_swap_resets_name(self):
+    def test_a_pane_on_a_retired_profile_swaps_and_resets_name(self):
+        # A pane an earlier install left on `beacon-dev` (or a mode profile)
+        # swaps into `beacon` on its next render, and the swap resets the name.
         self._set_iterm_id("w0t0p0:ABC-123")
         self.beacon.apply({**_base_state(), "activity": "idle"})
+        snap = self.beacon.read_state_json("resolved", {})
+        self.beacon.write_state("resolved", json.dumps({**snap, "profile": "beacon-dev"}))
         self.cli_calls.clear()
-        self.beacon.apply({**_base_state(), "mode": "pause"})
+        self.beacon.apply({**_base_state(), "activity": "idle"})
+        self.assertIn(("set-profile", "beacon"), self.cli_calls)
         self.assertIn(
             ("set-name", "w0t0p0:ABC-123", self.beacon.TITLE_FORMAT),
             self.cli_calls,
-            "a mode swap resets the session name, so it must be re-set (TITLE-04)",
+            "a swap resets the session name, so it must be re-set (TITLE-04)",
         )
 
     def test_non_swap_render_leaves_name_alone(self):
@@ -437,48 +444,27 @@ class WindowTitleSetName(BeaconTest):
         )
 
 
-class PausedSwapsProfile(BeaconTest):
-    """RENDER-05 / BADGE-11: paused is a mode state with its own profile. The
-    pause⇄resume transition swaps profiles (beacon-dev ↔ beacon-pause) and,
-    because SetProfile wipes session OSC (§6.10), re-emits the badge format, user
-    vars, and badge/tab color. No mode decorates the badge text (BADGE-11)."""
+class ModesKeepThePane(BeaconTest):
+    """RENDER-05 / BADGE-11: no mode paints the pane. Entering or leaving any
+    mode swaps no profile; the mode reaches the tab as its glyph (TITLE-06) and
+    the pane through the status panel's ribbon (STATUS-09)."""
 
-    def test_pause_swaps_to_paused_profile_and_reemits(self):
-        self.beacon.apply({**_base_state(), "activity": "idle", "task": "wiring"})
-        self.cli_calls.clear()
+    def test_no_mode_swaps_the_profile(self):
+        for mode in self.beacon.MODES:
+            with self.subTest(mode=mode):
+                self.beacon.apply({**_base_state(), "activity": "idle", "task": "wiring"})
+                self.cli_calls.clear()
 
-        self.beacon.apply({**_base_state(), "mode": "pause", "task": "wiring"})
+                self.beacon.apply({**_base_state(), "mode": mode, "task": "wiring"})
+                glyph = self.beacon.MODE_SPECS[mode]["glyph"]
+                self.assertEqual([c for c in self.cli_calls if c[0] == "set-profile"], [])
+                self.assertIn(("uservar", "beacon_title_prefix", f"{glyph} "), self.cli_calls,
+                              f"{mode} must mark line 1 of the tab / OS window title")
+                self.assertEqual(self.beacon.read_state_json("resolved", {}).get("profile"), "beacon")
 
-        self.assertIn(("set-profile", "beacon-pause"), self.cli_calls,
-                      "entering paused must swap into the beacon-pause profile")
-        self.assertIn(("badge-format", self.beacon.BADGE_FORMAT), self.cli_calls,
-                      "a swap must re-emit the badge format (SetProfile wipes it)")
-        # The tab color answers to activity, not the mode: this session is idle, so
-        # it stays the calm gray. The mode reaches the tab as its glyph instead.
-        self.assertIn(("tab-color", self.beacon._tab_hex("idle")), self.cli_calls)
-        self.assertIn(("uservar", "beacon_title_prefix", "⏸ "), self.cli_calls,
-                      "pause must mark line 1 of the tab / OS window title")
-        # The user vars are re-emitted because the swap wiped them; the badge text
-        # is the raw project (no glyph, BADGE-11), the (unchanged) task restored.
-        self.assertEqual(
-            _uservar_emits(self.cli_calls, "beacon_project"),
-            [("uservar", "beacon_project", "acme/widget")],
-        )
-        self.assertEqual(
-            _uservar_emits(self.cli_calls, "beacon_task"),
-            [("uservar", "beacon_task", " · wiring")],
-        )
-
-    def test_resume_swaps_back_to_base(self):
-        self.beacon.apply({**_base_state(), "mode": "pause"})
-        self.cli_calls.clear()
-
-        self.beacon.apply({**_base_state(), "activity": "idle"})
-
-        self.assertIn(("set-profile", "beacon-dev"), self.cli_calls,
-                      "leaving paused must swap back to the base beacon-dev profile")
-        ready = self.beacon.COLOR_PALETTE["idle"]
-        self.assertIn(("badge-color", ready), self.cli_calls)
+                self.cli_calls.clear()
+                self.beacon.apply({**_base_state(), "activity": "idle", "task": "wiring"})
+                self.assertEqual([c for c in self.cli_calls if c[0] == "set-profile"], [])
 
     def test_non_mode_transitions_never_swap(self):
         self.beacon.apply({**_base_state(), "activity": "idle"})
@@ -491,18 +477,6 @@ class PausedSwapsProfile(BeaconTest):
             [c for c in self.cli_calls if c[0] == "set-profile"], [],
             "idle / working / blocked (dev) stay OSC overlays on the base profile — no swap",
         )
-
-    def test_snapshot_records_active_profile(self):
-        self.beacon.apply({**_base_state(), "mode": "pause"})
-        snap = self.beacon.read_state_json("resolved", {})
-        self.assertEqual(snap.get("profile"), "beacon-pause")
-        self.assertEqual(snap.get("project"), "acme/widget",
-                         "snapshot keeps the raw project")
-
-        self.beacon.apply({**_base_state(), "activity": "idle"})
-        snap = self.beacon.read_state_json("resolved", {})
-        self.assertEqual(snap.get("profile"), "beacon-dev")
-
 
 class CallerBadge(BeaconTest):
     """BADGE-16: `badge` puts a caller's one line on the pane badge, in its own
@@ -564,8 +538,10 @@ class CallerBadge(BeaconTest):
 
     def test_a_profile_swap_re_emits_it(self):
         self.beacon.apply({**_base_state(), "badge": {"text": "rig"}})
+        snap = self.beacon.read_state_json("resolved", {})
+        self.beacon.write_state("resolved", json.dumps({**snap, "profile": "beacon-dev"}))
         self.cli_calls.clear()
-        self.beacon.apply({**_base_state(), "mode": "pause", "badge": {"text": "rig"}})
+        self.beacon.apply({**_base_state(), "badge": {"text": "rig"}})
         self.assertIn(("badge-format", "rig"), self.cli_calls)
 
     def test_clearing_with_the_toggle_off_blanks_the_badge(self):
@@ -642,20 +618,19 @@ class RetroMode(BeaconTest):
 
 
 class DoneMode(BeaconTest):
-    """RENDER-05: done is the terminal "session complete, ready to hand off" mode
-    with its own profile (beacon-done, near-black "powered off"), set via `done`.
-    Like retro it freezes no identity, persists across a prompt, and carries no
-    badge glyph — its cue is the powered-off background and dim-gray color. It
+    """STATE-09: done is the terminal "session complete, ready to hand off" mode,
+    set via `done`. Like retro it freezes no identity, persists across a prompt,
+    and carries no badge glyph; its cue is the status panel's ribbon. It
     additionally suppresses the task slot (STATE-12)."""
 
-    def test_done_swaps_to_done_profile_and_color(self):
+    def test_done_keeps_the_pane_and_marks_the_tab(self):
         self.beacon.apply({**_base_state(), "activity": "idle"})
         self.cli_calls.clear()
 
         self.beacon.apply({**_base_state(), "mode": "done"})
 
-        self.assertIn(("set-profile", "beacon-done"), self.cli_calls,
-                      "entering done must swap into the beacon-done profile")
+        self.assertEqual([c for c in self.cli_calls if c[0] == "set-profile"], [],
+                         "done keeps the user's pane")
         self.assertIn(("uservar", "beacon_title_prefix", "🏁 "), self.cli_calls,
                       "the mode's only cross-tab surface is its glyph")
         self.assertIn(("tab-color", self.beacon._tab_hex("idle")), self.cli_calls,
@@ -666,7 +641,7 @@ class DoneMode(BeaconTest):
         self.assertEqual(
             _uservar_emits(self.cli_calls, "beacon_project"),
             [("uservar", "beacon_project", "acme/widget")],
-            "done carries its cue in the profile/background, not a badge glyph",
+            "done carries its cue in the status panel's ribbon, not a badge glyph",
         )
 
     def test_done_suppresses_task_keeps_project(self):
@@ -1044,6 +1019,46 @@ class ConfigCommand(BeaconTest):
             with self.subTest(bad=bad), self.assertRaises(SystemExit):
                 self._run(*bad)
 
+    def test_pick_key_is_set_turned_off_reset_and_reaches_the_shell(self):
+        """FOCUS-09: the key the zsh snippet binds to `beacon pick` comes from
+        `shell-init`, ^G until the config says otherwise."""
+        def shell_key():
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.beacon.cmd_shell_init(None)
+            return re.search(r"^_BEACON_PICK_KEY=(.*)$", buf.getvalue(), re.M).group(1)
+
+        self.assertEqual(shell_key(), "''", "⌘K needs no setting; the extra key is the user's to add")
+        self._run("pick-key", "^[p")
+        self.assertEqual(self._saved()["pick_key"], "^[p")
+        self.assertEqual(shell_key(), "'^[p'")
+        self.assertIn("pick-key", self._run().split())
+        self._run("pick-key", "off")
+        self.assertNotIn("pick_key", self._saved())
+        self.assertEqual(shell_key(), "''")
+        for bad in (("pick-key", "^G x"), ("pick-key", "a", "b")):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                self._run(*bad)
+        self.offered.assert_not_called()
+
+    def test_a_malformed_pick_key_is_logged_and_binds_nothing(self):
+        for raw in (True, 7, "has space"):
+            with self.subTest(raw=raw), \
+                    mock.patch.object(self.beacon, "_load_config", return_value={"pick_key": raw}), \
+                    mock.patch.object(self.beacon, "log_error") as logged:
+                self.assertIsNone(self.beacon._pick_key())
+                self.assertEqual(logged.call_args.args[0], "config.pick_key")
+        self.assertIn("config.pick_key", self.beacon._DOCTOR_ADVICE)
+
+    def test_the_shell_binds_what_the_iterm2_binding_sends_and_the_extra_key(self):
+        """FOCUS-09: ⌘K never reaches the shell, so iTerm2's app-wide binding
+        sends a sequence the shell binds; the two have to name the same one."""
+        shell = (REPO_ROOT / "shell" / "beacon.zsh").read_text(encoding="utf-8")
+        iterm = _load_beacon_iterm()
+        self.assertIn(f"bindkey $'\\e{iterm.PICK_KEY_SEQUENCE}' _beacon_pick", shell)
+        self.assertIn('bindkey "$_BEACON_PICK_KEY" _beacon_pick', shell)
+        self.assertIn('pick < /dev/tty > /dev/tty', shell)
+
     def test_a_malformed_pane_title_bar_is_logged_and_reads_as_off(self):
         for raw in ("on", 1, "true"):
             with self.subTest(raw=raw), \
@@ -1241,16 +1256,14 @@ class AxesAreIndependent(BeaconTest):
         })
         self.assertIn(("tab-color", self.beacon._tab_hex("blocked")), self.cli_calls,
                       "a moded session blocked on the user must still read as blocked")
-        self.assertIn(("set-profile", "beacon-release"), self.cli_calls,
-                      "and must keep the mode's pane background")
         self.assertIn(("uservar", "beacon_title_prefix", "🚀 "), self.cli_calls,
                       "and its glyph, so the tab says both things at once")
 
     def test_activity_never_displaces_the_mode_surfaces(self):
-        # Whatever the activity, the pane stays in the mode's profile and the tab
+        # Whatever the activity, the pane stays in the beacon profile and the tab
         # keeps its glyph — only the color moves. Asserted on the snapshot rather
         # than the emitted calls, because a profile is only *swapped* when it
-        # changes (RENDER-05), so the second pass through here emits nothing.
+        # changes (RENDER-07), so the second pass through here emits nothing.
         for activity, hex_color in (("idle", "idle"), ("working", "working"),
                                     ("blocked", "blocked")):
             with self.subTest(activity=activity):
@@ -1258,7 +1271,7 @@ class AxesAreIndependent(BeaconTest):
                     **_base_state(), "mode": "pause", "activity": activity,
                 })
                 snap = self.beacon.read_state_json("resolved", {})
-                self.assertEqual(snap["profile"], "beacon-pause")
+                self.assertEqual(snap["profile"], "beacon")
                 self.assertEqual(snap["title_prefix"], "⏸ ")
                 self.assertEqual(snap["color_state"], hex_color)
 
@@ -1337,19 +1350,19 @@ class ActivityHasNoOverrideTier(BeaconTest):
 
 
 class ReleaseMode(BeaconTest):
-    """RENDER-05 / STATE-10: release is the active "ship-it flow in progress" mode
-    with its own profile (beacon-release, launch-sky navy + rocket watermark), set via
+    """STATE-10: release is the active "ship-it flow in progress" mode, set via
     `release`. Like retro it freezes no identity, persists across a prompt, and
-    carries no badge glyph — its cue is the profile background and green badge."""
+    carries no badge glyph; it keeps the user's pane, marked by the status
+    panel's ribbon."""
 
-    def test_release_swaps_to_release_profile_and_color(self):
+    def test_release_keeps_the_pane_and_marks_the_tab(self):
         self.beacon.apply({**_base_state(), "activity": "idle"})
         self.cli_calls.clear()
 
         self.beacon.apply({**_base_state(), "mode": "release"})
 
-        self.assertIn(("set-profile", "beacon-release"), self.cli_calls,
-                      "entering release must swap into the beacon-release profile")
+        self.assertEqual([c for c in self.cli_calls if c[0] == "set-profile"], [],
+                         "release keeps the user's pane")
         self.assertIn(("uservar", "beacon_title_prefix", "🚀 "), self.cli_calls,
                       "the mode's only cross-tab surface is its glyph")
         self.assertIn(("tab-color", self.beacon._tab_hex("idle")), self.cli_calls,
@@ -1360,7 +1373,7 @@ class ReleaseMode(BeaconTest):
         self.assertEqual(
             _uservar_emits(self.cli_calls, "beacon_project"),
             [("uservar", "beacon_project", "acme/widget")],
-            "release carries its cue in the profile/background, not a badge glyph",
+            "release carries its cue in the status panel's ribbon, not a badge glyph",
         )
 
     def test_release_command_sets_status_without_freezing_identity(self):
@@ -1388,112 +1401,132 @@ class ReleaseMode(BeaconTest):
 
 
 class DataDirResolution(BeaconTest):
-    """§6.2: every invocation context has to land on one data dir or hooks write
-    where nothing reads. Only a hook is handed `CLAUDE_PLUGIN_DATA`, so it records
-    that path and the env-less contexts (slash commands, the on-PATH wrapper, the
-    serve service) read it back. Absent a record, the path is derived the way
-    Claude Code names the directory: `<plugin>-<marketplace>` for a cache install,
-    `<plugin>-inline` for a plugin loaded from a local directory."""
+    """§6.2: every caller keeps state in one directory, computed from the
+    environment the same way whatever loaded the plugin, so two installs side by
+    side (a marketplace copy and an inline one) never split the sessions between
+    two trees. State an earlier install left in Claude Code's per-install dirs
+    is adopted into it once."""
 
     def setUp(self):
         super().setUp()
-        self._config = tempfile.TemporaryDirectory()
-        self.addCleanup(self._config.cleanup)
-        cfg = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": self._config.name})
-        cfg.start()
-        self.addCleanup(cfg.stop)
         self._home = tempfile.TemporaryDirectory()
         self.addCleanup(self._home.cleanup)
         home = mock.patch("pathlib.Path.home", return_value=Path(self._home.name))
         home.start()
         self.addCleanup(home.stop)
+        self.legacy = Path(self._home.name) / ".claude" / "plugins" / "data"
+        self.beacon.LEGACY_DATA_ROOT = self.legacy
 
-    def _with_plugin_root(self, root: Path):
-        patcher = mock.patch.object(self.beacon, "PLUGIN_ROOT", root)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+    def _resolve(self, **env):
+        keep = {k: v for k, v in os.environ.items()
+                if k not in ("BEACON_DATA_DIR", "XDG_STATE_HOME", "CLAUDE_PLUGIN_DATA")}
+        with mock.patch.dict(os.environ, {**keep, **env}, clear=True):
+            return self.beacon._data_dir()
 
-    def test_cache_install_derives_plugin_marketplace(self):
+    def test_every_caller_lands_on_the_xdg_state_dir(self):
         home = Path(self._home.name)
-        self._with_plugin_root(home / ".claude/plugins/cache/chris-peterson/beacon/2.3.0")
-        self.assertEqual(self.beacon._default_data_dir(),
-                         home / ".claude/plugins/data/beacon-chris-peterson")
+        self.assertEqual(self._resolve(), home / ".local" / "state" / "beacon")
+        self.assertEqual(self._resolve(XDG_STATE_HOME="/x/state"), Path("/x/state/beacon"))
 
-    def test_local_plugin_root_derives_the_inline_bucket(self):
-        # A plugin root outside the cache was loaded from a local directory,
-        # which Claude Code buckets as `<plugin>-inline`. Deriving anything else
-        # (e.g. from the checkout's git remote) points the wrapper and the sessions view
-        # view at a directory the running session's hooks never write.
+    def test_the_per_install_dir_claude_code_hands_a_hook_is_not_used(self):
+        # The split this closes: a marketplace and an inline install each get
+        # their own CLAUDE_PLUGIN_DATA.
         home = Path(self._home.name)
-        self._with_plugin_root(Path("/Users/dev/src/beacon"))
-        self.assertEqual(self.beacon._default_data_dir(),
-                         home / ".claude/plugins/data/beacon-inline")
+        for handed in ("beacon-inline", "beacon-chris-peterson"):
+            with self.subTest(handed=handed):
+                self.assertEqual(self._resolve(CLAUDE_PLUGIN_DATA=str(self.legacy / handed)),
+                                 home / ".local" / "state" / "beacon")
 
-    def test_recorded_pointer_wins_over_the_derivation(self):
-        self._with_plugin_root(Path("/Users/dev/src/beacon"))
-        recorded = Path(self._home.name) / "elsewhere/beacon-inline"
-        self.beacon._record_data_dir(str(recorded))
-        self.assertEqual(self.beacon._default_data_dir(), recorded)
+    def test_beacon_data_dir_names_it_outright(self):
+        self.assertEqual(self._resolve(BEACON_DATA_DIR="/scratch/b"), Path("/scratch/b"))
 
-    def test_blank_or_missing_pointer_falls_through_to_the_derivation(self):
-        home = Path(self._home.name)
-        self._with_plugin_root(Path("/Users/dev/src/beacon"))
-        derived = home / ".claude/plugins/data/beacon-inline"
-        self.assertEqual(self.beacon._default_data_dir(), derived)
-        pointer = self.beacon._data_dir_pointer()
+    def _legacy_file(self, install, rel, text, mtime):
+        f = self.legacy / install / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        os.utime(f, (mtime, mtime))
+        return f
+
+    def _adopt(self):
+        (self.beacon.DATA_DIR / "adopted").unlink(missing_ok=True)
+        self.beacon._adopt_legacy_state()
+
+    def test_only_beacons_own_install_dirs_are_adopted(self):
+        for name in ("beacon-inline", "beacon-chris-peterson", "beacon-panel-spike-inline", "anchor-inline"):
+            (self.legacy / name).mkdir(parents=True)
+        self.assertEqual([d.name for d in self.beacon._legacy_data_dirs()],
+                         ["beacon-chris-peterson", "beacon-inline"])
+
+    def test_adoption_merges_both_installs_with_the_newer_copy_winning(self):
+        self._legacy_file("beacon-inline", "state/aaaa.activity", "idle", 1000)
+        self._legacy_file("beacon-chris-peterson", "state/bbbb.activity", "working", 1000)
+        self._legacy_file("beacon-inline", "state/cccc.task", "older", 1000)
+        self._legacy_file("beacon-chris-peterson", "state/cccc.task", "newer", 2000)
+        self._legacy_file("beacon-inline", "cache/engaged-GUID", "", 1000)
+        self._adopt()
+        state = self.beacon.STATE_DIR
+        self.assertEqual((state / "aaaa.activity").read_text(), "idle")
+        self.assertEqual((state / "bbbb.activity").read_text(), "working")
+        self.assertEqual((state / "cccc.task").read_text(), "newer")
+        self.assertEqual((state / "cccc.task").stat().st_mtime, 2000,
+                         "the copy keeps its mtime, which the activity window reads")
+        self.assertTrue((self.beacon.CACHE_DIR / "engaged-GUID").exists())
+        if os.name == "posix":
+            self.assertEqual((state / "aaaa.activity").stat().st_mode & 0o777, 0o600)
+
+    def test_adoption_runs_once_and_never_overwrites_newer_state(self):
+        self._legacy_file("beacon-inline", "state/aaaa.task", "from 2.x", 1000)
+        self._adopt()
+        self.beacon.write_state("task", "since 3.0")
+        (self.beacon.STATE_DIR / "aaaa.task").write_text("since 3.0")
+        self.beacon._adopt_legacy_state()
+        self.assertEqual((self.beacon.STATE_DIR / "aaaa.task").read_text(), "since 3.0")
+
+    def test_serve_carries_a_2x_sessions_later_writes_forward(self):
+        self._adopt()
+        late = (self.beacon.DATA_DIR / "adopted").stat().st_mtime + 60
+        self._legacy_file("beacon-inline", "state/eeee.activity", "working", late)
+        self.beacon._adopt_legacy_state()
+        self.assertFalse((self.beacon.STATE_DIR / "eeee.activity").exists(),
+                         "an ordinary invocation stops at the marker")
+        self.beacon._adopt_legacy_state(again=True)
+        self.assertEqual((self.beacon.STATE_DIR / "eeee.activity").read_text(), "working")
+
+    def test_serve_never_brings_back_what_3x_deleted(self):
+        self._legacy_file("beacon-inline", "state/ffff.mode", "pause", 1000)
+        self._legacy_file("beacon-inline", "logs/errors.log", "2.x\n", 1000)
+        self._adopt()
+        (self.beacon.STATE_DIR / "ffff.mode").unlink()
+        late = (self.beacon.DATA_DIR / "adopted").stat().st_mtime + 60
+        self._legacy_file("beacon-inline", "logs/errors.log", "2.x later\n", late)
+        self.beacon._adopt_legacy_state(again=True)
+        self.assertFalse((self.beacon.STATE_DIR / "ffff.mode").exists(),
+                         "a resumed mode stays resumed")
+        self.assertEqual((self.beacon.LOGS_DIR / "errors.log").read_text(), "2.x\n",
+                         "the repeat pass leaves 3.0's log alone")
+
+    def test_adoption_retires_the_2x_pointer(self):
+        pointer = Path(os.environ["XDG_CONFIG_HOME"]) / "beacon" / "data-dir"
         pointer.parent.mkdir(parents=True, exist_ok=True)
-        pointer.write_text("   \n")
-        self.assertEqual(self.beacon._default_data_dir(), derived)
+        pointer.write_text(str(self.legacy / "beacon-inline"))
+        self._adopt()
+        self.assertFalse(pointer.exists())
 
-    def test_pointer_naming_a_vanished_dir_falls_through(self):
-        # A recorded dir that no longer exists (a temp dir from a test run, a
-        # pruned install) would otherwise strand every env-less context on a path
-        # nothing writes — the exact failure this resolution exists to prevent.
-        home = Path(self._home.name)
-        self._with_plugin_root(Path("/Users/dev/src/beacon"))
-        gone = home / "gone/beacon-inline"
-        self.beacon._record_data_dir(str(gone))
-        self.assertEqual(self.beacon._default_data_dir(), gone)
-        gone.rmdir()
-        self.assertEqual(self.beacon._default_data_dir(),
-                         home / ".claude/plugins/data/beacon-inline")
-
-    def test_record_rewrites_only_on_change(self):
-        home = Path(self._home.name)
-        first_dir = home / "first/beacon-inline"
-        self.beacon._record_data_dir(str(first_dir))
-        pointer = self.beacon._data_dir_pointer()
-        stamp = pointer.stat().st_mtime_ns
-        self.beacon._record_data_dir(str(first_dir))
-        self.assertEqual(pointer.stat().st_mtime_ns, stamp,
-                         "an unchanged pointer must not be rewritten on every hook")
-        second_dir = home / "second/beacon-chris-peterson"
-        self.beacon._record_data_dir(str(second_dir))
-        self.assertEqual(self.beacon._read_data_dir_pointer(), second_dir)
-
-    def test_hook_records_the_dir_it_was_handed(self):
-        handed_dir = Path(self._home.name) / "handed/beacon-inline"
-        args = mock.Mock(event="UserPromptSubmit")
-        handed = {"CLAUDE_PLUGIN_DATA": str(handed_dir)}
-        with mock.patch.dict(os.environ, handed):
-            with mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"prompt": "hi"}))):
-                self.beacon.cmd_hook(args)
-        self.assertEqual(self.beacon._read_data_dir_pointer(), handed_dir)
-
-    def test_the_suite_never_writes_the_developers_own_pointer(self):
-        # `_load_beacon` redirects XDG_CONFIG_HOME into the per-test tempdir, so a
-        # hook under test can't overwrite the pointer the developer's own sessions
-        # depend on. Asserted here because the leak is invisible in a green run.
-        self.assertTrue(
-            str(self.beacon._data_dir_pointer()).startswith(self._config.name),
-            f"pointer escaped the test config dir: {self.beacon._data_dir_pointer()}")
+    def test_doctor_names_an_install_still_writing_the_old_dir(self):
+        self._adopt()
+        self._legacy_file("beacon-chris-peterson", "state/dddd.activity", "idle",
+                          (self.beacon.DATA_DIR / "adopted").stat().st_mtime + 60)
+        with mock.patch.object(self.beacon, "_is_iterm_installed", return_value=False):
+            checks = self.beacon._doctor_checks()
+        older = [c for c in checks if c["name"] == "older install"]
+        self.assertEqual(len(older), 1)
+        self.assertIn("beacon-chris-peterson", older[0]["detail"])
 
 
 class ModeProfileDerivation(unittest.TestCase):
-    """RENDER-05 / §6.6: install derives one mode profile per MODE_SPECS entry
-    from the rendered base — same layout, differing by a de-emphasized Dracula
-    background with its faint watermark, or by a fixed badge — so they never
-    drift. THEME-01: hexes are single-sourced in MODE_SPECS."""
+    """RENDER-07 / §6.6: install writes the one beacon profile and sweeps the
+    ones an earlier install left; no mode has a profile of its own (RENDER-05,
+    retired). THEME-01: hexes are single-sourced in MODE_SPECS."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -1513,12 +1546,20 @@ class ModeProfileDerivation(unittest.TestCase):
         self.assertEqual(comps["Color Space"], "sRGB")
         self.assertEqual(comps["Alpha Component"], 1.0)
 
-    def test_install_derives_each_mode_profile_from_base(self):
-        ok, msg = self.beacon.install_dynamic_profile()
-        self.assertTrue(ok, msg)
+    def test_install_writes_the_one_beacon_profile(self):
         profiles_dir = (Path(self._home.name) / "Library" / "Application Support"
                         / "iTerm2" / "DynamicProfiles")
-        base = json.loads((profiles_dir / "beacon-dev.json").read_text())["Profiles"][0]
+        profiles_dir.mkdir(parents=True)
+        # What an earlier install left: the 2.x base and its mode profiles.
+        for stale in ("beacon-dev", "beacon-pause", "beacon-release", "beacon-done"):
+            (profiles_dir / f"{stale}.json").write_text(
+                json.dumps({"Profiles": [{"Name": stale, "Guid": stale}]}))
+        ok, msg = self.beacon.install_dynamic_profile()
+        self.assertTrue(ok, msg)
+        self.assertEqual(sorted(p.name for p in profiles_dir.glob("beacon*.json")),
+                         ["beacon.json"])
+        base = json.loads((profiles_dir / "beacon.json").read_text())["Profiles"][0]
+        self.assertEqual(base["Name"], "beacon")
         self.assertNotIn("Background Color", base, "base inherits its background")
         self.assertNotIn("Use Separate Colors for Light and Dark Mode", base,
                          "the light/dark switch is the parent profile's to set — "
@@ -1530,38 +1571,12 @@ class ModeProfileDerivation(unittest.TestCase):
             self.assertAlmostEqual(base[key]["Red Component"],
                                    int(ready[0:2], 16) / 255.0, msg=key)
 
-        seen_guids = {base["Guid"]}
-        for spec in self.beacon._derived_profile_specs():
-            mode = spec["profile"]
-            prof = json.loads((profiles_dir / f"{spec['profile']}.json").read_text())["Profiles"][0]
-            self.assertEqual(prof["Name"], spec["profile"])
-            self.assertEqual(prof["Guid"], spec["guid"])
-            self.assertNotIn(prof["Guid"], seen_guids, f"{mode} needs a distinct Guid")
-            seen_guids.add(prof["Guid"])
-            # Same layout (single-sourced) — a mode profile differs only by its
-            # background.
-            self.assertEqual(prof["Status Bar Layout"], base["Status Bar Layout"])
-            for key in ("Background Color", "Background Color (Light)",
-                        "Background Color (Dark)"):
-                self.assertAlmostEqual(
-                    prof[key]["Red Component"],
-                    int(spec["background"][0:2], 16) / 255.0,
-                    msg=f"{mode}: {key}",
-                )
-            self.assertEqual(prof["Badge Text"], "", mode)
-            if spec.get("image"):
-                self.assertTrue(prof["Background Image Location"].endswith(spec["image"]))
-                self.assertEqual(prof["Background Image Mode"], 3)
-                self.assertEqual(prof["Blend"], spec["blend"])
-            else:
-                self.assertNotIn("Background Image Location", prof)
-
     def test_a_split_pane_starts_where_the_pane_it_split_from_is(self):
         ok, msg = self.beacon.install_dynamic_profile()
         self.assertTrue(ok, msg)
         profiles_dir = (Path(self._home.name) / "Library" / "Application Support"
                         / "iTerm2" / "DynamicProfiles")
-        base = json.loads((profiles_dir / "beacon-dev.json").read_text())["Profiles"][0]
+        base = json.loads((profiles_dir / "beacon.json").read_text())["Profiles"][0]
         self.assertEqual(base["AWDS Pane Option"], "Recycle")
         # iTerm2 ignores the option unless its paired directory key is present,
         # even though Recycle never reads the value.
@@ -1571,37 +1586,6 @@ class ModeProfileDerivation(unittest.TestCase):
         # The two scopes beacon does not claim stay the parent's to answer.
         for unclaimed in ("AWDS Tab Option", "AWDS Window Option", "Working Directory"):
             self.assertNotIn(unclaimed, base)
-        for spec in self.beacon._derived_profile_specs():
-            mode = json.loads((profiles_dir / f"{spec['profile']}.json").read_text())["Profiles"][0]
-            self.assertEqual(mode["AWDS Pane Option"], "Recycle",
-                             f"{spec['profile']} must not change where a split opens")
-
-    def test_a_long_button_label_grows_its_width_cap(self):
-        # iTerm2 draws an action title inside `maxwidth` and the layout removes
-        # components that come out empty, so a label wider than the cap blanks
-        # the button instead of truncating it.
-        profile = {"Status Bar Layout": {"components": [
-            {"configuration": {"knobs": {"maxwidth": 90,
-                                         "action": {"title": "↗ code"}}}},
-            {"configuration": {"knobs": {"maxwidth": 90,
-                                         "action": {"title": "jetbrains-ultimate"}}}},
-            {"configuration": {"knobs": {"maxwidth": 240}}},
-        ]}}
-        self.beacon._fit_action_button_widths(profile)
-        caps = [c["configuration"]["knobs"]["maxwidth"]
-                for c in profile["Status Bar Layout"]["components"]]
-        self.assertEqual(caps[0], 90, "a default-length label keeps the template's cap")
-        self.assertGreater(caps[1], 90, "a longer label needs a wider cap")
-        self.assertEqual(caps[2], 240, "a non-action component is left alone")
-
-    def test_default_button_labels_fit_the_template_caps(self):
-        # The template's caps are the floor, so the shipped labels must already
-        # fit them — otherwise the default install blanks its own buttons.
-        for name in self.beacon.STATUSBAR_BUTTON_DEFAULTS:
-            label = self.beacon.STATUSBAR_BUTTON_DEFAULTS[name]["label"]
-            needed = (int(len(label) * self.beacon.STATUSBAR_TITLE_ADVANCE)
-                      + self.beacon.STATUSBAR_TITLE_PADDING)
-            self.assertLessEqual(needed, 90, f"{name}: {label!r}")
 
     def test_dev_is_never_a_mode(self):
         # `dev` is the absence of a mode — the empty mode file — so it must not
@@ -1622,52 +1606,23 @@ class ModeProfileDerivation(unittest.TestCase):
         self.assertEqual(set(self.beacon.ACTIVITY_TO_COLOR_STATE.values()),
                          set(self.beacon.COLOR_PALETTE))
 
-    def test_a_pane_cue_is_a_background_with_its_mark(self):
-        # A mode that paints the pane gets a profile carrying a background with
-        # its slate watermark and blend (iterm/make-bg.py); a background without
-        # a mark reads as a bare tint. A mode that leaves the pane alone has no
-        # profile to swap into.
-        for mode in self.beacon.MODES:
-            spec = self.beacon.MODE_SPECS[mode]
-            if spec.get("background"):
-                self.assertTrue(spec["profile"], f"{mode} paints the pane from a profile")
-                self.assertTrue(spec["image"], f"{mode} should carry a watermark image")
-                self.assertIsNotNone(spec["blend"], f"{mode} should carry a blend")
-            else:
-                self.assertNotIn("profile", spec, f"{mode} has no pane cue to swap into")
+    def test_no_mode_paints_the_pane(self):
+        # RENDER-05: a mode's cue is the status panel's ribbon, which any
+        # terminal draws, so no mode names a profile, background, or watermark.
+        for mode, spec in self.beacon.MODE_SPECS.items():
+            for key in ("profile", "guid", "background", "image", "blend"):
+                self.assertNotIn(key, spec, f"{mode} names a pane {key}")
 
-    def test_mode_background_luma_ladder(self):
-        # Brightness is Rec. 709 luma, not HSV value: value weights the channels
-        # alike where the eye weights green .72 against blue .07, so hues picked
-        # at one value are not panes at one brightness (THEME-02a).
-        tiers = {"release": 43.0, "pause": 34.0, "done": 22.0}
-        self.assertEqual(set(tiers), {m for m, spec in self.beacon.MODE_SPECS.items()
-                                      if spec.get("background")})
-        for mode, target in tiers.items():
-            hexstr = self.beacon.MODE_SPECS[mode]["background"]
-            r, g, b = (int(hexstr[i:i + 2], 16) for i in (0, 2, 4))
-            luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
-            self.assertAlmostEqual(
-                luma, target, delta=3.0,
-                msg=f"{mode} #{hexstr} sits at luma {luma:.1f}, off its {target} tier")
+    def test_every_mode_carries_a_label(self):
+        # The ribbon and Claude Code's footer of modes show it (STATUS-09).
+        for mode, spec in self.beacon.MODE_SPECS.items():
+            self.assertTrue(spec["label"], f"{mode} should carry a label")
 
     def test_every_mode_carries_a_glyph(self):
         # The glyph is the mode's *only* cross-tab surface, so a mode without one
         # is invisible from any tab the user isn't looking at.
         for mode, spec in self.beacon.MODE_SPECS.items():
             self.assertTrue(spec["glyph"], f"{mode} should carry a tab glyph")
-
-    def test_mode_image_files_exist(self):
-        # The watermark assets each mode names must be present on disk: they back
-        # both the profile background (install) and the /mode-bg/<state> serve
-        # route the dashboard card renders (WIP-17). A rename that misses one
-        # would 404 the card and blank the pane background.
-        for mode, spec in self.beacon.MODE_SPECS.items():
-            if not spec.get("image"):
-                continue
-            p = self.beacon.PLUGIN_ROOT / "iterm" / "resources" / spec["image"]
-            self.assertTrue(p.is_file(), f"{mode} watermark asset missing: {p}")
-
 
 class ItermNotificationsFollowTheUser(unittest.TestCase):
     """RENDER-06 / CMD-32: the beacon profiles leave iTerm2's own alerts to the
@@ -1695,8 +1650,7 @@ class ItermNotificationsFollowTheUser(unittest.TestCase):
     def _profiles(self):
         d = (Path(self._home.name) / "Library" / "Application Support"
              / "iTerm2" / "DynamicProfiles")
-        names = [self.beacon.BASE_PROFILE_NAME] + [
-            spec["profile"] for spec in self.beacon._derived_profile_specs()]
+        names = [self.beacon.BASE_PROFILE_NAME]
         return [json.loads((d / f"{n}.json").read_text())["Profiles"][0] for n in names]
 
     def _config(self, *values):
@@ -1732,10 +1686,9 @@ class ItermNotificationsFollowTheUser(unittest.TestCase):
         self.assertIsNone(self.beacon._iterm_notifications())
 
 
-class CustomizableStatusBarButtons(unittest.TestCase):
-    """STATUS-BAR-09 / CMD-23: the `↖ web` and `↗ code` buttons take their label
-    and their command from `statusbar.buttons.<name>`. The command is read on the
-    click; the label is baked into the profile, so it applies on a re-render."""
+class CustomizableButtons(unittest.TestCase):
+    """STATUS-06: the status panel's web and code buttons take their
+    command from `buttons.<name>.cmd`, read on the press."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -1754,70 +1707,33 @@ class CustomizableStatusBarButtons(unittest.TestCase):
         return mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self._cfg_dir)})
 
     def _buttons(self, **by_name):
-        return self._config(statusbar={"buttons": by_name})
+        return self._config(buttons=by_name)
 
     def _profiles_dir(self):
         return (Path(self._home.name) / "Library" / "Application Support"
                 / "iTerm2" / "DynamicProfiles")
 
-    def _rendered_titles(self):
-        base = json.loads((self._profiles_dir() / "beacon-dev.json").read_text())["Profiles"][0]
-        return [c["configuration"]["knobs"]["action"]["title"]
-                for c in base["Status Bar Layout"]["components"]
-                if c["class"] == "iTermStatusBarActionComponent"]
-
     def test_defaults_when_no_config_is_present(self):
         with self._config():
-            self.assertEqual(self.beacon._statusbar_button("web"),
-                             {"label": "↖ web", "cmd": ""})
-            self.assertEqual(self.beacon._statusbar_button("code"),
-                             {"label": "↗ code", "cmd": "code"})
+            self.assertEqual(self.beacon._button_cmd("web"), "")
+            self.assertEqual(self.beacon._button_cmd("code"), "code")
 
-    def test_label_and_cmd_are_read_from_the_block(self):
-        with self._buttons(web={"label": "↖ repo", "cmd": "git web"}):
-            self.assertEqual(self.beacon._statusbar_button("web"),
-                             {"label": "↖ repo", "cmd": "git web"})
-
-    def test_one_field_set_leaves_the_other_at_its_default(self):
-        with self._buttons(code={"label": "↗ edit"}):
-            self.assertEqual(self.beacon._statusbar_button("code"),
-                             {"label": "↗ edit", "cmd": "code"})
+    def test_the_cmd_is_read_from_the_block(self):
+        with self._buttons(web={"cmd": "git web"}):
+            self.assertEqual(self.beacon._button_cmd("web"), "git web")
 
     def test_a_blank_value_falls_back_rather_than_disabling(self):
-        # A whitespace-only label would render an invisible button, and a blank
-        # code cmd has nothing to launch — both mean "the default" instead.
-        with self._buttons(code={"label": "   ", "cmd": ""}):
-            self.assertEqual(self.beacon._statusbar_button("code"),
-                             {"label": "↗ code", "cmd": "code"})
+        # A blank code cmd has nothing to launch, so it means "the default".
+        with self._buttons(code={"cmd": "   "}):
+            self.assertEqual(self.beacon._button_cmd("code"), "code")
 
     def test_a_non_dict_block_is_ignored(self):
         # A hand-edited config can put a string where the block goes; defaults
         # are the answer, not a crash on a click.
-        with self._config(statusbar={"buttons": {"web": "git web"}}):
-            self.assertEqual(self.beacon._statusbar_button("web")["label"], "↖ web")
-        with self._config(statusbar="buttons"):
-            self.assertEqual(self.beacon._statusbar_button("web")["label"], "↖ web")
-
-    def test_rendered_profile_carries_the_configured_labels(self):
-        with self._buttons(web={"label": "↖ repo"}, code={"label": "↗ edit"}):
-            ok, msg = self.beacon.install_dynamic_profile()
-        self.assertTrue(ok, msg)
-        self.assertEqual(self._rendered_titles(), ["↖ repo", "↗ edit"])
-
-    def test_every_mode_profile_carries_the_configured_labels(self):
-        # The mode profiles are deep copies of the base, so a customized label
-        # must survive into each of them — otherwise a paused pane silently
-        # reverts to the shipped title.
-        with self._buttons(web={"label": "↖ repo"}):
-            ok, msg = self.beacon.install_dynamic_profile()
-        self.assertTrue(ok, msg)
-        for spec in self.beacon._derived_profile_specs():
-            prof = json.loads(
-                (self._profiles_dir() / f"{spec['profile']}.json").read_text())["Profiles"][0]
-            titles = [c["configuration"]["knobs"]["action"]["title"]
-                      for c in prof["Status Bar Layout"]["components"]
-                      if c["class"] == "iTermStatusBarActionComponent"]
-            self.assertEqual(titles, ["↖ repo", "↗ code"])
+        with self._config(buttons={"web": "git web"}):
+            self.assertEqual(self.beacon._button_cmd("web"), "")
+        with self._config(buttons="web"):
+            self.assertEqual(self.beacon._button_cmd("web"), "")
 
     def test_no_placeholder_survives_into_the_written_profile(self):
         # An unsubstituted placeholder still parses as JSON, so it ships as a
@@ -2014,16 +1930,15 @@ class CustomizableStatusBarButtons(unittest.TestCase):
         # The command's whole job is making the profiles current, and it can't:
         # iTerm2 skips the file each is written from. Reporting the write alone
         # is the failure it was silent about.
-        code, out = self._refresh(["beacon-dev", "beacon-done"])
+        code, out = self._refresh(["beacon"])
         self.assertNotEqual(code, 0)
-        self.assertIn("beacon-dev", out)
-        self.assertIn("beacon-done", out)
+        self.assertIn("beacon", out)
         self.assertIn("--remigrate", out)
         self.assertEqual(self.cli_calls, [],
                          "the restart is opt-in; advice must not quit iTerm2")
 
     def test_remigrate_hands_off_to_the_cli(self):
-        code, _ = self._refresh(["beacon-dev", "beacon-done"], remigrate=True)
+        code, _ = self._refresh(["beacon"], remigrate=True)
         self.assertEqual(code, 0)
         self.assertEqual(len(self.cli_calls), 1)
         self.assertIn("remigrate-profiles", self.cli_calls[0])
@@ -2093,69 +2008,13 @@ class CustomizableStatusBarButtons(unittest.TestCase):
         self.assertEqual(self._layout(rc=0)["code"], 0)
 
 
-class ProjectChipIsTheProjectName(BeaconTest):
-    """STATUS-BAR-02: the chip carries the project's name, not a forge identity
-    and not a deliverable ref — so it reads the same in a plain shell as under
-    Claude, in a git repo or out of one."""
-
-    def test_the_chip_is_the_project_name(self):
-        with mock.patch.object(self.beacon, "_project_name_at", return_value="widgets"):
-            self.assertEqual(self.beacon._project_chip_at(Path("/work/widgets")), "widgets")
-
-    def test_outside_a_project_the_chip_names_the_directory(self):
-        # The old chip collapsed to empty here, which is the case the rewrite
-        # exists to fix: a plain shell had no identity on the strip at all.
-        with mock.patch.object(self.beacon, "_project_name_at", return_value=""):
-            self.assertEqual(self.beacon._project_chip_at(Path("/tmp/scratch")), "scratch")
-
-    def test_the_chip_carries_no_deliverable_ref(self):
-        published = {}
-        with mock.patch.object(self.beacon, "_project_name_at", return_value="widgets"), \
-             mock.patch.object(self.beacon, "_project_full_at", return_value="gh:acme/widgets"), \
-             mock.patch.object(self.beacon, "_detect_branch_info",
-                               return_value=("topic", "clean", "", "feature")), \
-             mock.patch.object(self.beacon, "resolve_url",
-                               return_value=("https://github.com/acme/widgets/pull/42", "acme/widgets#42")), \
-             mock.patch.object(self.beacon, "_cli",
-                               side_effect=lambda *a: published.update({"args": a})):
-            self.beacon._publish_chips(Path("/work/widgets"))
-        pairs = published["args"][1:]
-        self.assertIn("beacon_project_name=widgets", pairs)
-        self.assertFalse([p for p in pairs if "#42" in p],
-                         "the deliverable ref belongs to the status line, not the chip")
-
-    def test_the_forge_identity_still_qualifies_deliverables(self):
-        # `_project_full_at` outlives the chip that rendered it: STATUSLINE-03
-        # qualifies every deliverable with it.
-        recorded = {}
-        with mock.patch.object(self.beacon, "_project_name_at", return_value="widgets"), \
-             mock.patch.object(self.beacon, "_project_full_at", return_value="gh:acme/widgets"), \
-             mock.patch.object(self.beacon, "_detect_branch_info",
-                               return_value=("topic", "clean", "", "feature")), \
-             mock.patch.object(self.beacon, "resolve_url",
-                               return_value=("https://github.com/acme/widgets/pull/42", "acme/widgets#42")), \
-             mock.patch.object(self.beacon, "_tack_route_urls", return_value=[]), \
-             mock.patch.object(self.beacon, "_record_deliverable",
-                               side_effect=lambda *a: recorded.update({"args": a})), \
-             mock.patch.object(self.beacon, "_cli"):
-            self.beacon._publish_chips(Path("/work/widgets"))
-        self.assertEqual(recorded["args"][0], "#42")
-        self.assertEqual(recorded["args"][2], "gh:acme/widgets")
-
-
-class ShellMirrorsTheChipContract(unittest.TestCase):
+class ShellLeavesThePluginItsSlots(unittest.TestCase):
     """§6.5: the shell's precmd and the plugin publish the same slot, so a
     Claude pane and an interactive pane agree. These assert the shell source
     kept its half of the contract — it can't be imported and run here."""
 
     def setUp(self):
         self.shell = (REPO_ROOT / "shell" / "beacon.zsh").read_text(encoding="utf-8")
-
-    def test_the_shell_publishes_the_project_name_slot(self):
-        # Slots go out as raw OSC from zsh, so the publish call is what
-        # carries the contract now.
-        self.assertIn("_beacon_publish beacon_project_name", self.shell)
-        self.assertNotIn("beacon_project_full", self.shell)
 
     def test_the_shell_never_publishes_the_plugin_owned_slot(self):
         # BADGE-02: beacon_project is the plugin's alone. The trailing space
@@ -2172,6 +2031,55 @@ class ShellMirrorsTheChipContract(unittest.TestCase):
                 self.assertNotIn(gone, self.shell)
 
 
+@unittest.skipIf(sys.platform == "win32",
+                 "the project's Claude Code hooks are bash scripts for a POSIX checkout")
+@unittest.skipUnless(shutil.which("jq"), "jq is not installed")
+class PanelTileParityHook(unittest.TestCase):
+    """The project's Stop hook refuses, once, a branch that changes the status
+    panel without the tab stack tiles that redraw it (WIP-19), so the two
+    renderers can't drift apart unnoticed. Run against a scratch repo shaped
+    like this one, since the hook reads the branch's diff from main."""
+
+    HOOK = REPO_ROOT / ".claude" / "hooks" / "panel-tile-parity.sh"
+
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.repo)
+        for rel in ("hooks/status-panel.tsx", "dashboard/index.html"):
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_text("a\n", encoding="utf-8")
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "init"], ["checkout", "-qb", "feat"]):
+            subprocess.run(git + args, cwd=self.repo, check=True, capture_output=True)
+
+    def stop(self, **payload):
+        r = subprocess.run(["bash", str(self.HOOK)], cwd=self.repo, input=json.dumps(payload),
+                           capture_output=True, text=True, check=True)
+        return json.loads(r.stdout) if r.stdout.strip() else None
+
+    def touch(self, rel):
+        with (self.repo / rel).open("a", encoding="utf-8") as f:
+            f.write("b\n")
+
+    def test_a_branch_that_touches_neither_stops(self):
+        self.assertIsNone(self.stop())
+
+    def test_a_panel_change_without_the_tiles_is_refused_with_the_reason(self):
+        self.touch("hooks/status-panel.tsx")
+        verdict = self.stop()
+        self.assertEqual(verdict["decision"], "block")
+        self.assertIn("dashboard/index.html", verdict["reason"])
+
+    def test_the_second_stop_goes_through(self):
+        self.touch("hooks/status-panel.tsx")
+        self.assertIsNone(self.stop(stop_hook_active=True))
+
+    def test_a_panel_change_with_the_tiles_stops(self):
+        self.touch("hooks/status-panel.tsx")
+        self.touch("dashboard/index.html")
+        self.assertIsNone(self.stop())
+
+
 class ShellDefersTheSessionNameToClaude(unittest.TestCase):
     """TITLE-04: a shell Claude Code spawns skips the startup set-name, since
     its data dir may hold no engagement marker for the pane it runs in."""
@@ -2181,29 +2089,6 @@ class ShellDefersTheSessionNameToClaude(unittest.TestCase):
         block = shell[:shell.index("set-name \"$ITERM_SESSION_ID\"")]
         gate = block[block.rindex("\nif "):]
         self.assertIn('-z "${CLAUDECODE:-}"', gate)
-
-
-class TemplatePlaceholdersAreAllSubstituted(unittest.TestCase):
-    """Every `__BEACON_*__` in the profile template needs a matching `.replace`
-    in `install_dynamic_profile`. A placeholder added to the template alone
-    parses fine and ships as a literal button title or shell path, so nothing
-    else catches it."""
-
-    def test_template_and_installer_agree_on_the_placeholder_set(self):
-        template = (REPO_ROOT / "iterm" / "profile.json.template").read_text(encoding="utf-8")
-        src = (REPO_ROOT / "scripts" / "beacon").read_text(encoding="utf-8")
-        in_template = set(re.findall(r"__BEACON_[A-Z_]+__", template))
-        self.assertTrue(in_template, "template has no placeholders — did they move?")
-        for name in sorted(in_template):
-            with self.subTest(placeholder=name):
-                self.assertIn(f'.replace("{name}"', src,
-                              f"{name} is in the template but never substituted")
-
-    def test_the_test_helper_covers_every_placeholder(self):
-        template = (REPO_ROOT / "iterm" / "profile.json.template").read_text(encoding="utf-8")
-        in_template = set(re.findall(r"__BEACON_[A-Z_]+__", template))
-        self.assertEqual(in_template, set(PROFILE_SUBSTITUTIONS),
-                         "PROFILE_SUBSTITUTIONS is out of step with the template")
 
 
 class PendingAttentionPaintsBlocked(BeaconTest):
@@ -2218,7 +2103,7 @@ class PendingAttentionPaintsBlocked(BeaconTest):
         self.assertIn(("badge-color", self.beacon.COLOR_PALETTE["blocked"]), self.cli_calls)
         self.assertIn(("tab-color", self.beacon._tab_hex("blocked")), self.cli_calls)
         self.assertEqual(
-            [c for c in self.cli_calls if c[0] == "set-profile" and c[1] != "beacon-dev"],
+            [c for c in self.cli_calls if c[0] == "set-profile" and c[1] != "beacon"],
             [],
             "No per-state profile switch — blocked is an OSC color",
         )
@@ -2227,7 +2112,7 @@ class PendingAttentionPaintsBlocked(BeaconTest):
 class ModeNoteStaysOffLineOne(BeaconTest):
     """Line 1 of the tab carries the mode's glyph and nothing more: it is shared
     with the OS window title and cannot differ between them, so a note has no
-    room there (TITLE-06). The note's surfaces are the status line (STATUSLINE-01)
+    room there (TITLE-06). The note's surfaces are the status line (STATUS-01)
     and, while the session is stood down, line 2 (TITLE-05a — see
     StoodDownModeNoteOnLineTwo). The pane paints the mode's profile and the
     activity's color, and no retired bg-image/note/clear-screen overlay."""
@@ -2698,11 +2583,249 @@ class ABlockedTabShowsItsKind(BeaconTest):
                 self.assertNotIn("set-profile", [c[0] for c in self.cli_calls])
 
 
+class TheStatusPanelDrawsThisSession(BeaconTest):
+    """STATUS-01/06: the status panel reads this session's head row from
+    `beacon status-panel`, the head row and the lines in one JSON object, so
+    a poll costs one process."""
+
+    def setUp(self):
+        super().setUp()
+        self.beacon.write_mode("pause", "back after standup")
+
+    def _statusline(self):
+        buf = io.StringIO()
+        with mock.patch.object(self.beacon.sys, "stdin", io.StringIO("{}")), \
+             contextlib.redirect_stdout(buf):
+            sys.stdout.write("".join(line + "\n" for line in self.beacon._status_lines()))
+        return buf.getvalue()
+
+    def test_the_lines_print_with_nothing_to_turn_on(self):
+        self.assertIn("back after standup", self._statusline())
+
+    def test_the_head_row_names_this_session_alone(self):
+        """STATUS-06: the head row comes from this session's own record,
+        with no scan of the others and no `tack tree` read for its route."""
+        self.beacon.write_state("anchor.project", "acme")
+        self.beacon.write_state("anchor.cwd", "/src/acme")
+        self.beacon.write_state("override.task", "widgets")
+        buf = io.StringIO()
+        with mock.patch.object(self.beacon, "collect_sessions") as scan, \
+             mock.patch.object(self.beacon, "_bound_route_record", return_value={"route": "acme"}), \
+             mock.patch.object(self.beacon, "_route_doc_for") as route, \
+             contextlib.redirect_stdout(buf):
+            self.beacon.cmd_status_panel(types.SimpleNamespace(session=None))
+        [head] = buf.getvalue().splitlines()
+        self.assertEqual(json.loads(head)["project"], "acme")
+        self.assertEqual(json.loads(head)["task"], "widgets")
+        self.assertEqual(json.loads(head)["mode"]["name"], "pause")
+        # The paused ribbon carries the note, so line 1 doesn't repeat it.
+        self.assertEqual(json.loads(head)["mode"]["note"], "back after standup")
+        self.assertNotIn("back after standup", " ".join(json.loads(head)["lines"]))
+        self.assertEqual(json.loads(head)["anchor_cwd"], self.beacon.read_state("anchor.cwd"))
+        scan.assert_not_called()
+        route.assert_not_called()
+
+    def test_a_session_after_clear_sees_only_what_outlives_the_old_one(self):
+        """STATUS-06: until the fresh start's wipe lands, the state is the
+        ended session's, so the session asking gets the project, branch, and
+        buttons alone."""
+        self.beacon.write_state("claude_session_id", "sess-old")
+        self.beacon.write_state("anchor.project", "acme")
+        self.beacon.write_state("override.task", "widgets")
+        own = self.beacon._status_panel_payload(asking="sess-old")
+        self.assertEqual(own["task"], "widgets")
+        self.assertEqual(own["mode"]["name"], "pause")
+        self.assertIn("back after standup", own["mode"]["note"])
+        fresh = self.beacon._status_panel_payload(asking="sess-new")
+        self.assertEqual(fresh["project"], own["project"])
+        self.assertIsNone(fresh["task"])
+        self.assertIsNone(fresh["mode"])
+        self.assertIsNone(fresh["review"])
+        self.assertEqual(fresh["lines"], [])
+
+    def test_the_head_links_and_colors_the_branch(self):
+        """STATUS-06: the project and branch pages, and the branch's sync
+        glyphs and sync slot, from local git at the anchor."""
+        anchor = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, anchor, True)
+        self.beacon.write_state("anchor.cwd", anchor)
+        with mock.patch.object(self.beacon, "_detect_branch_info",
+                               return_value=("↑2 fix-widget", "diverged", "↑2", "feature")), \
+             mock.patch.object(self.beacon, "_git_remote_url_normalized",
+                               return_value="https://github.com/acme/widgets"):
+            head = self.beacon._status_panel_head()
+        self.assertEqual(head["branch"], "fix-widget")
+        self.assertEqual(head["branch_sync"], "↑2")
+        self.assertEqual(head["branch_slot"], "diverged")
+        self.assertEqual(head["branch_url"], "https://github.com/acme/widgets/tree/fix-widget")
+        self.assertNotIn("project_url", head)
+        self.assertEqual(head["forge"], "github")
+        self.assertEqual(head["code_label"], "code")
+
+    def test_the_web_button_is_named_for_its_forge(self):
+        name = self.beacon._forge_name
+        self.assertEqual(name("https://github.com/acme/widgets"), "github")
+        self.assertEqual(name("https://gitlab.example.io/acme/widgets"), "gitlab")
+        self.assertEqual(name("https://bitbucket.org/acme/widgets"), "bitbucket")
+        self.assertIsNone(name(""))
+
+    def test_the_code_button_says_the_editor_it_runs(self):
+        with mock.patch.object(self.beacon, "_button_cmd", return_value="/usr/local/bin/subl -n"):
+            self.assertEqual(self.beacon._code_button_label(), "subl")
+
+    def test_an_untracked_branch_has_no_link(self):
+        anchor = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, anchor, True)
+        self.beacon.write_state("anchor.cwd", anchor)
+        with mock.patch.object(self.beacon, "_detect_branch_info",
+                               return_value=("fix-widget", "untracked", "", "feature")), \
+             mock.patch.object(self.beacon, "_git_remote_url_normalized",
+                               return_value="https://github.com/acme/widgets"):
+            head = self.beacon._status_panel_head()
+        self.assertEqual(head["branch"], "fix-widget")
+        self.assertIsNone(head["branch_url"])
+
+
+class PickOrdersAndFilters(BeaconTest):
+    """FOCUS-06..08: `beacon pick` lists every session in status order (waiting
+    on you, working, idle, then parked and finished), narrows as you type, and
+    hands the band the same list as JSON."""
+
+    SESSIONS = [
+        {"hash": "aaaaaaaa", "project": "here", "activity": "idle", "color_state": "idle", "age_seconds": 1},
+        {"hash": "bbbbbbbb", "project": "fresh", "activity": "working", "color_state": "working",
+         "age_seconds": 5, "branch": "fix-widget"},
+        {"hash": "cccccccc", "project": "long-wait", "activity": "blocked", "color_state": "blocked",
+         "age_seconds": 900, "kind": "permission", "task": "grade ADR-005"},
+        {"hash": "dddddddd", "project": "short-wait", "activity": "blocked", "color_state": "blocked",
+         "age_seconds": 30, "kind": "question"},
+        {"hash": "eeeeeeee", "project": "parked", "activity": "idle", "color_state": "idle", "age_seconds": 2,
+         "mode": {"name": "pause", "note": "waiting for VPN"}},
+        {"hash": "ffffffff", "project": "flagged", "activity": "idle", "color_state": "blocked",
+         "age_seconds": 60, "pending_attention": True},
+    ]
+
+    def order(self, order="status"):
+        return [s["hash"] for s in self.beacon._session_order(self.SESSIONS, order)]
+
+    def test_status_puts_the_waiting_first_and_the_parked_last(self):
+        self.assertEqual(self.order(), ["dddddddd", "ffffffff", "cccccccc", "bbbbbbbb", "aaaaaaaa", "eeeeeeee"])
+
+    def test_recency_is_newest_first_whatever_the_state(self):
+        self.assertEqual(self.order("recency"),
+                         ["aaaaaaaa", "eeeeeeee", "bbbbbbbb", "dddddddd", "ffffffff", "cccccccc"])
+
+    def test_every_word_typed_has_to_match(self):
+        match = self.beacon._pick_matches
+        self.assertTrue(match(self.SESSIONS[2], "ADR long"))
+        self.assertTrue(match(self.SESSIONS[1], "WIDGET"))
+        self.assertTrue(match(self.SESSIONS[4], "vpn"))
+        self.assertFalse(match(self.SESSIONS[2], "adr widget"))
+        self.assertTrue(match(self.SESSIONS[0], "  "))
+
+    def test_the_second_line_says_what_it_waits_on_then_the_turn(self):
+        detail = self.beacon._pick_detail
+        s = dict(self.SESSIONS[2], latest_turn={"text": "Grade the ADR"})
+        self.assertEqual(detail(s), "waiting on your permission · Grade the ADR")
+        self.assertEqual(detail(self.SESSIONS[4]), "pause · waiting for VPN")
+        self.assertEqual(detail({"activity": "error", "stop_error": "rate_limit"}), "stopped on rate limit")
+        self.assertEqual(detail(self.SESSIONS[0]), "")
+
+    def test_an_age_is_rounded_for_a_glance(self):
+        age = self.beacon._glance_age
+        self.assertEqual([age(5), age(720), age(3 * 3600), age(86400), age(3 * 86400)],
+                         ["<1 min", "~12 min", "~3 hr", "~1 day", "~3 days"])
+        # The tab stack's pipAge rounds, so 1h36m reads ~2 hr in both.
+        self.assertEqual([age(5760), age(3580)], ["~2 hr", "~1 hr"])
+
+    def test_a_label_leads_with_the_tabs_glyph(self):
+        label = self.beacon._pick_label
+        self.assertEqual(label({"project": "p", "kind": "question", "mode": {"name": "release"},
+                                "color_state": "blocked"}), "❓ p (needs you)")
+        self.assertEqual(label({"project": "p", "mode": {"name": "release"}, "color_state": "idle"}),
+                         "🚀 p (idle)")
+        self.assertEqual(label({"project": "p", "activity": "background", "color_state": "idle"}), "⏳ p (idle)")
+
+    def test_json_lists_the_others_for_the_band_in_status_order(self):
+        buf = io.StringIO()
+        with mock.patch.object(self.beacon, "collect_sessions", return_value={"sessions": self.SESSIONS}), \
+             mock.patch.object(self.beacon, "session_hash", return_value="aaaaaaaa"), \
+             contextlib.redirect_stdout(buf):
+            self.beacon.cmd_pick(types.SimpleNamespace(json=True))
+        listed = json.loads(buf.getvalue())
+        self.assertEqual([s["hash"] for s in listed],
+                         ["dddddddd", "ffffffff", "cccccccc", "bbbbbbbb", "eeeeeeee"])
+        self.assertEqual(listed[2]["label"], "🔒 long-wait: grade ADR-005 (needs you)")
+
+    def test_the_scan_skips_the_routes_but_reads_the_branch(self):
+        with mock.patch.object(self.beacon, "collect_sessions", return_value={"sessions": []}) as scan:
+            self.beacon._pick_sessions()
+        self.assertEqual(scan.call_args.kwargs, {"full": False, "branch": True})
+
+    def test_without_a_terminal_it_points_at_wip(self):
+        with mock.patch.object(sys.stdin, "isatty", return_value=False), \
+             self.assertRaises(SystemExit) as cm:
+            self.beacon.cmd_pick(types.SimpleNamespace(json=False))
+        self.assertIn("beacon wip", str(cm.exception))
+
+    def test_a_cut_line_ends_in_an_ellipsis_at_its_display_width(self):
+        clip = self.beacon._clip
+        self.assertEqual(clip("abcdef", 4), "abc…")
+        self.assertEqual(clip("🚀🚀🚀", 5), "🚀🚀…")
+        self.assertEqual(clip("abc", 3), "abc")
+
+
+class ProfileBindsNoKeys(unittest.TestCase):
+    """FOCUS-07 (retired): the beacon profile carries no Keyboard Map, so a
+    beacon pane keeps the parent profile's own key bindings, and a profile an
+    earlier install wrote with the ⌘⌥ switcher keys loses them on rewrite."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.beacon = _load_beacon(self.home / "data")
+
+    def test_a_rewrite_drops_the_switcher_keys(self):
+        profiles = self.home / "DynamicProfiles"
+        profiles.mkdir()
+        stale = profiles / "beacon.json"
+        stale.write_text(json.dumps({"Profiles": [{"Name": "beacon", "Keyboard Map": {
+            "0x5d-0x180000-0x1e-0x1": {"Action": 35, "Text": 'err=$("python3" "/old/scripts/beacon" switch --next)'}}}]}))
+        with mock.patch.object(self.beacon, "_iterm_profiles_dir", return_value=profiles):
+            ok, _ = self.beacon.install_dynamic_profile()
+        self.assertTrue(ok)
+        written = json.loads(stale.read_text())["Profiles"][0]
+        self.assertNotIn("Keyboard Map", written)
+
+
+class FocusByHash(BeaconTest):
+    """FOCUS-05: `beacon focus <hash>` raises a session the way serve's
+    `POST /focus` does, and fails with the reason when it can't."""
+
+    def _focus(self, sh):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.beacon.cmd_focus(types.SimpleNamespace(hash=sh))
+        return err.getvalue()
+
+    def test_a_focused_session_exits_zero(self):
+        with mock.patch.object(self.beacon, "_focus_session", return_value=(True, "focused")) as f:
+            self.assertEqual(self._focus("abcdef01"), "")
+        f.assert_called_once_with("abcdef01")
+
+    def test_a_refusal_exits_non_zero_with_the_reason(self):
+        with mock.patch.object(self.beacon, "_focus_session", return_value=(False, "not focusable")):
+            with self.assertRaises(SystemExit) as cm:
+                self._focus("abcdef01")
+        self.assertEqual(cm.exception.code, 1)
+
+
 class AReviewBlockHoldsTheSession(BeaconTest):
     """CMD-33: `beacon block <target>` holds the session blocked on a review its
     caller opened outside Claude Code, until `beacon unblock`. The tab leads with
     `👀` and takes the blocked fill (TITLE-06, BADGE-09a), the status line names
-    the target (STATUSLINE-04), and no hook releases it."""
+    the target (STATUS-04), and no hook releases it."""
 
     TARGET = "/work/acme-widget/CHANGELOG.md"
 
@@ -2726,7 +2849,7 @@ class AReviewBlockHoldsTheSession(BeaconTest):
         buf = io.StringIO()
         with mock.patch.object(self.beacon.sys, "stdin", io.StringIO("{}")), \
              contextlib.redirect_stdout(buf):
-            self.beacon.cmd_statusline(types.SimpleNamespace())
+            sys.stdout.write("".join(line + "\n" for line in self.beacon._status_lines()))
         return buf.getvalue()
 
     def test_block_records_the_target_and_skill(self):
@@ -2743,6 +2866,21 @@ class AReviewBlockHoldsTheSession(BeaconTest):
         self.assertEqual(self.beacon._mode_glyph_for(state),
                          self.beacon.BLOCKED_TITLE_LEADS["review"])
         self.assertEqual(self.beacon._color_state_for(state), "blocked")
+
+    def test_the_status_panel_draws_the_review_as_its_own_row(self):
+        self._block("https://example.com/acme/pull/7")
+        payload = self.beacon._status_panel_payload()
+        self.assertEqual(payload["review"]["glyph"], "👀")
+        self.assertEqual(payload["review"]["target"], "https://example.com/acme/pull/7")
+        self.assertEqual(payload["review"]["href"], "https://example.com/acme/pull/7")
+        # The row carries the target, so the line STATUS-04 puts in the others' place isn't drawn twice.
+        self.assertEqual(payload["lines"], [])
+
+    def test_a_path_target_is_not_linked(self):
+        self._block()
+        review = self.beacon._status_panel_payload()["review"]
+        self.assertEqual(review["target"], self.TARGET)
+        self.assertIsNone(review["href"])
 
     def test_the_eyes_lead_ahead_of_a_declared_mode(self):
         self.beacon.write_mode("release", "")
@@ -2786,17 +2924,6 @@ class AReviewBlockHoldsTheSession(BeaconTest):
                 self._block()
                 drop()
                 self.assertIsNone(self.beacon.read_review_block())
-
-    def test_the_status_line_names_the_target_in_place_of_its_rows(self):
-        self.beacon.write_mode("pause", "back after standup")
-        self._block()
-        out = self._statusline()
-        self.assertEqual(out, f"{self.beacon.BLOCKED_TITLE_LEADS['review']}{self.TARGET}\n")
-
-    def test_a_change_request_target_is_a_link(self):
-        url = "https://x.test/acme/widget/pull/7"
-        self._block(url)
-        self.assertIn(self.beacon._osc8(url, url), self._statusline())
 
     def test_the_status_line_returns_when_it_ends(self):
         self.beacon.write_mode("pause", "back after standup")
@@ -3064,15 +3191,6 @@ class EngagementMarker(BeaconTest):
         self.assertIn(("uservar", "beacon_task", ""), self.cli_calls,
                       "clear (no field) must empty the task slot so a stale "
                       "task doesn't linger on the badge after disengagement")
-
-    def test_clear_mid_mode_reverts_profile(self):
-        # Clearing while in a mode state must swap back to the base profile —
-        # the color-only `clear` OSC can't undo the mode profile's background.
-        self.beacon.apply({**_base_state(), "mode": "pause"})
-        self.cli_calls.clear()
-        self.beacon.cmd_clear(mock.Mock(field=None))
-        self.assertIn(("set-profile", "beacon-dev"), self.cli_calls,
-                      "clear (no field) mid-mode must swap back to the base beacon-dev profile")
 
     def test_clear_with_field_keeps_engagement(self):
         self.beacon.apply({**_base_state(), "activity": "working"})
@@ -3397,7 +3515,7 @@ class TwoLineTitle(BeaconTest):
 
 
 class MarkdownEmphasis(BeaconTest):
-    """TITLE-05b / STATUSLINE-01a: the emphasis a person writes into a task or a
+    """TITLE-05b / STATUS-01a: the emphasis a person writes into a task or a
     mode note becomes markup on the two surfaces that have any — HTML on the
     tab's line 2, SGR on the status line — and stays literal text everywhere
     else."""
@@ -3410,7 +3528,7 @@ class MarkdownEmphasis(BeaconTest):
     def test_underscore_forms_need_word_boundaries(self):
         self.assertEqual(self.beacon._title_markup("__loud__ and _quiet_"),
                          "<b>loud</b> and <i>quiet</i>")
-        for plain in ("rename beacon_task_nl", "_publish_chips_ok", "2 * 3 * 4"):
+        for plain in ("rename beacon_task_nl", "_publish_links_ok", "2 * 3 * 4"):
             self.assertEqual(self.beacon._title_markup(plain), plain)
 
     def test_adjacent_runs_do_not_merge(self):
@@ -3436,36 +3554,8 @@ class MarkdownEmphasis(BeaconTest):
         self.assertEqual(snapshot["task_nl"], "ship **it**")
 
 
-class HybridBranchSlots(BeaconTest):
-    """STATUS-BAR-03 (#20): _publish_chips routes the branch to exactly one
-    slot — the de-emphasized default slot for the repo's default branch, else
-    the feature branch's sync-state slot — so the profile's fixed-color
-    components resolve to a single visible chip."""
-
-    def _publish(self, detected):
-        with mock.patch.object(self.beacon, "_detect_branch_info", return_value=detected), \
-             mock.patch.object(self.beacon, "_project_full_at", return_value="gh:acme/widget"), \
-             mock.patch.object(self.beacon, "resolve_url", return_value=("", "")):
-            self.beacon._publish_chips(Path("/x"))
-        batch = next(c for c in self.cli_calls if c[0] == "uservar-batch")
-        return dict(p.split("=", 1) for p in batch[1:])
-
-    def test_default_branch_fills_default_slot_only(self):
-        slots = self._publish(("main", "clean", "", "default"))
-        self.assertEqual(slots["beacon_branch_default"], "main")
-        self.assertEqual(slots["beacon_branch_clean"], "")
-        self.assertEqual(slots["beacon_branch_diverged"], "")
-        self.assertEqual(slots["beacon_branch_untracked"], "")
-
-    def test_feature_branch_routes_to_state_slot(self):
-        slots = self._publish(("↑1 topic", "diverged", "↑1", "feature"))
-        self.assertEqual(slots["beacon_branch_default"], "")
-        self.assertEqual(slots["beacon_branch_diverged"], "↑1 topic")
-        self.assertEqual(slots["beacon_branch_clean"], "")
-
-
 class ResolvedUrlPersistence(BeaconTest):
-    """STATUSLINE-02: _publish_chips persists the resolved URL so the status line
+    """STATUS-02: _publish_links persists the resolved URL so the status line
     can render it without re-running resolve_url (git, and possibly gh/glab) on
     every prompt. The `url-<pane-guid>.txt` handoff file the `↖ web` button read
     is retired with the button — the persisted state is the single source."""
@@ -3476,7 +3566,7 @@ class ResolvedUrlPersistence(BeaconTest):
              mock.patch.object(self.beacon, "_project_full_at", return_value="gh:acme/widget"), \
              mock.patch.object(self.beacon, "_iterm_cache_key", return_value="GUID"), \
              mock.patch.object(self.beacon, "resolve_url", return_value=(url, label)):
-            self.beacon._publish_chips(Path(cwd))
+            self.beacon._publish_links(Path(cwd))
 
     def test_resolution_is_persisted(self):
         self._publish("https://gh.test/acme/widget/pull/7", "acme/widget#7")
@@ -3484,16 +3574,11 @@ class ResolvedUrlPersistence(BeaconTest):
                          "https://gh.test/acme/widget/pull/7")
         self.assertEqual(self.beacon.read_state("resolved.url_label"), "acme/widget#7")
 
-    def test_url_handoff_file_is_not_written(self):
+    def test_no_handoff_file_is_written(self):
+        # The status-bar buttons that read them are gone (3.0).
         self._publish("https://gh.test/acme/widget/pull/7", "acme/widget#7")
         self.assertFalse((self.beacon.CACHE_DIR / "url-GUID.txt").exists())
-        # The `↗ code` button still needs its cwd handoff file.
-        self.assertTrue((self.beacon.CACHE_DIR / "cwd-GUID.txt").exists())
-
-    def test_beacon_url_uservar_is_not_published(self):
-        self._publish("https://gh.test/acme/widget/pull/7", "acme/widget#7")
-        batch = next(c for c in self.cli_calls if c[0] == "uservar-batch")
-        self.assertFalse([p for p in batch[1:] if p.startswith("beacon_url=")])
+        self.assertFalse((self.beacon.CACHE_DIR / "cwd-GUID.txt").exists())
 
     def test_url_only_change_still_republishes(self):
         # The URL rides the last-value gate's signature but not the uservar
@@ -3507,13 +3592,13 @@ class ResolvedUrlPersistence(BeaconTest):
              mock.patch.object(self.beacon, "_iterm_cache_key", return_value="GUID"), \
              mock.patch.object(self.beacon, "resolve_url",
                                return_value=("https://gh.test/acme/widget/tree/b", "acme/widget")):
-            self.beacon._publish_chips(Path("/x"))
+            self.beacon._publish_links(Path("/x"))
         self.assertEqual(self.beacon.read_state("resolved.url"),
                          "https://gh.test/acme/widget/tree/b")
 
 
 class DeliverableAccumulation(BeaconTest):
-    """STATUSLINE-03: _publish_chips records each deliverable the URL resolver
+    """STATUS-03: _publish_links records each deliverable the URL resolver
     lands on, so the status line can show what the session has crossed. Only
     forge issue/PR/MR URLs count — a branch or repo page is not a deliverable."""
 
@@ -3525,7 +3610,7 @@ class DeliverableAccumulation(BeaconTest):
              mock.patch.object(self.beacon, "_tack_landed_urls", return_value=set()), \
              mock.patch.object(self.beacon, "_tack_route_urls", return_value=list(route)), \
              mock.patch.object(self.beacon, "resolve_url", return_value=(url, "label")):
-            self.beacon._publish_chips(Path("/x"))
+            self.beacon._publish_links(Path("/x"))
 
     def _refs(self):
         return [e["ref"] for e in self.beacon.read_state_json("deliverables", [])]
@@ -3582,7 +3667,7 @@ class DeliverableAccumulation(BeaconTest):
 
 
 class TackRouteAcquisition(BeaconTest):
-    """STATUSLINE-03 (#31): the bound tack route — not the branch resolver — is
+    """STATUS-03 (#31): the bound tack route — not the branch resolver — is
     what feeds the row. PROV-07 answers "what does this branch point at", so
     work with no branch to be found by (an issue filed from the default branch,
     another project's deliverable the session crossed) reached it not at all.
@@ -3681,7 +3766,7 @@ class TackRouteAcquisition(BeaconTest):
              mock.patch.object(self.beacon, "_tack_route_urls", return_value=list(route)), \
              mock.patch.object(self.beacon, "_location_url_at", return_value=location), \
              mock.patch.object(self.beacon, "resolve_url", return_value=(url, "label")):
-            self.beacon._publish_chips(Path("/x"))
+            self.beacon._publish_links(Path("/x"))
 
     def _entries(self):
         return self.beacon.read_state_json("deliverables", [])
@@ -3801,7 +3886,7 @@ class TackRouteAcquisition(BeaconTest):
 
 
 class ProjectIdentityFromUrl(BeaconTest):
-    """STATUSLINE-03 (#31): an entry's project is derived from its own URL, so a
+    """STATUS-03 (#31): an entry's project is derived from its own URL, so a
     ref from another project renders qualified."""
 
     def test_github(self):
@@ -3825,7 +3910,7 @@ class ProjectIdentityFromUrl(BeaconTest):
 
 
 class WorkItemAndTrackerRefs(BeaconTest):
-    """STATUSLINE-03 (#31): GitLab renamed `/-/issues/<n>` to `/-/work_items/<n>`
+    """STATUS-03 (#31): GitLab renamed `/-/issues/<n>` to `/-/work_items/<n>`
     and the API hands back the new form; epics and milestones are the same class
     of thing a session crosses. Sigils follow GitLab's own reference syntax."""
 
@@ -3845,7 +3930,7 @@ class WorkItemAndTrackerRefs(BeaconTest):
 
 
 class QualifyDeliverable(BeaconTest):
-    """STATUSLINE-03: every ref carries its project, in GitLab's short reference
+    """STATUS-03: every ref carries its project, in GitLab's short reference
     form, because one row spans several projects."""
 
     CASES = (
@@ -3865,7 +3950,7 @@ class QualifyDeliverable(BeaconTest):
 
 
 class OriginUrlMemo(BeaconTest):
-    """A single `_publish_chips` resolves the origin four times over. The remote
+    """A single `_publish_links` resolves the origin four times over. The remote
     cannot change inside a hook process, so the lookup is memoized per root."""
 
     def test_repeated_lookups_shell_out_once(self):
@@ -4025,7 +4110,7 @@ class ConfigurableCodeButton(BeaconTest):
         return mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(d)})
 
     def _button(self, name, **fields):
-        return self._config(statusbar={"buttons": {name: fields}})
+        return self._config(buttons={name: fields})
 
     def test_default_is_a_bare_code_invocation(self):
         with self._config():
@@ -4087,7 +4172,7 @@ class ConfigurableCodeButton(BeaconTest):
                 self.beacon.cmd_open_code(self.beacon.argparse.Namespace(dir="/tmp"))
         msg = str(cm.exception)
         self.assertIn("beacon-no-such-editor", msg)
-        self.assertIn("statusbar.buttons.code.cmd", msg)
+        self.assertIn("buttons.code.cmd", msg)
 
     def test_launch_passes_args_then_directory(self):
         calls = []
@@ -4110,33 +4195,6 @@ class ConfigurableCodeButton(BeaconTest):
             with self.assertRaises(SystemExit) as cm:
                 self.beacon.cmd_open_code(self.beacon.argparse.Namespace(dir="/tmp"))
         self.assertIn("boom", str(cm.exception))
-
-class CodeButtonInProfile(unittest.TestCase):
-    """STATUS-BAR-07: the button delegates to `beacon open-code` rather than
-    launching the editor from its own shell — an iTerm2 action shell has no
-    interactive PATH (§6.10 caveat 3), so it invokes an absolute interpreter."""
-
-    def _code_action(self):
-        layout = _render_profile_template()["Status Bar Layout"]["components"]
-        return next(c["configuration"]["knobs"]["action"] for c in layout
-                    if c["class"] == "iTermStatusBarActionComponent"
-                    and c["configuration"]["knobs"]["action"]["title"] == "↗ code")
-
-    def test_button_calls_open_code_by_absolute_interpreter(self):
-        param = self._code_action()["parameter"]
-        self.assertIn('"/x/python3" "/x/scripts/beacon" open-code', param)
-        self.assertNotIn("open -a", param)
-
-    def test_button_strips_quotes_before_building_the_alert(self):
-        # The alert interpolates the error text into AppleScript; an unescaped
-        # quote there would break the script instead of showing the message.
-        param = self._code_action()["parameter"]
-        self.assertIn("tr -d", param)
-
-    def test_python_placeholder_is_substituted_at_install(self):
-        src = (REPO_ROOT / "scripts" / "beacon").read_text(encoding="utf-8")
-        self.assertIn('"__BEACON_PYTHON__", _json_inner(sys.executable', src)
-
 
 class PaletteDocMatchesCode(unittest.TestCase):
     """docs/palette.md documents the status line's SGR roles and names the
@@ -4165,25 +4223,6 @@ class PaletteDocMatchesCode(unittest.TestCase):
                 self.assertIn(f"SGR {getattr(beacon, name)}", palette)
 
 
-class WebButton(unittest.TestCase):
-    """STATUS-BAR-08: the `↖ web` chip resolves at click time through
-    `beacon open-url`. What was retired in 2.0 is the *URL handoff file* — the
-    second source that drifted from the chip (#5) — not the affordance, which a
-    pane not running Claude has no other way to reach."""
-
-    def test_chip_calls_open_url_and_reads_no_url_handoff(self):
-        template = (REPO_ROOT / "iterm" / "profile.json.template").read_text(encoding="utf-8")
-        self.assertIn("__BEACON_WEB_LABEL__", template)
-        self.assertIn("open-url", template)
-        # The cwd handoff survives; a URL handoff would reintroduce the drift.
-        self.assertNotIn("url-${ITERM_SESSION_ID", template)
-
-    def test_shell_publishes_no_url_var_or_handoff(self):
-        shell = (REPO_ROOT / "shell" / "beacon.zsh").read_text(encoding="utf-8")
-        self.assertNotIn("uservar beacon_url", shell)
-        self.assertNotIn("_beacon_write_session_file url", shell)
-
-
 class OpenUrlCommand(BeaconTest):
     """STATUS-BAR-08 / CMD-14: `open-url [dir]` opens the project page of the
     directory it is given, resolved at click time, so it is correct in a pane
@@ -4196,7 +4235,7 @@ class OpenUrlCommand(BeaconTest):
         return mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(d)})
 
     def _web_button(self, cmd):
-        return self._config(statusbar={"buttons": {"web": {"cmd": cmd}}})
+        return self._config(buttons={"web": {"cmd": cmd}})
 
     def test_resolves_against_the_directory_argument(self):
         seen = {}
@@ -4230,7 +4269,7 @@ class OpenUrlCommand(BeaconTest):
         return calls[-1]
 
     def test_opens_the_project_page_while_the_branch_has_an_open_pr(self):
-        # The open PR is the status line's link (STATUSLINE-02); the button
+        # The open PR is the status line's link (STATUS-02); the button
         # opens the repo's front page whatever the session is working on (#63).
         with mock.patch.object(self.beacon, "_git_remote_url_normalized",
                                return_value="https://x.test/acme/widgets"), \
@@ -4311,18 +4350,7 @@ class OpenUrlCommand(BeaconTest):
              mock.patch.object(self.beacon, "_resolve_editor", return_value=None):
             with self.assertRaises(SystemExit) as cm:
                 self.beacon.cmd_open_url(self.beacon.argparse.Namespace(dir="/work/repo"))
-        self.assertIn("statusbar.buttons.web.cmd", str(cm.exception))
-
-
-class HybridBranchProfileSlots(unittest.TestCase):
-    """STATUS-BAR-03: the profile carries one fixed-color branch component per
-    bucket — the default slot plus the three feature-state slots."""
-
-    def test_four_branch_slots_present(self):
-        template = (REPO_ROOT / "iterm" / "profile.json.template").read_text(encoding="utf-8")
-        for var in ("beacon_branch_default", "beacon_branch_clean",
-                    "beacon_branch_diverged", "beacon_branch_untracked"):
-            self.assertIn(rf"\\(user.{var}?)", template)
+        self.assertIn("buttons.web.cmd", str(cm.exception))
 
 
 class BranchIdentity(unittest.TestCase):
@@ -4370,7 +4398,7 @@ class SessionAnchor(BeaconTest):
         super().setUp()
         self.chip_cwds: list[str] = []
         p = mock.patch.object(
-            self.beacon, "_publish_chips",
+            self.beacon, "_publish_links",
             # Normalize separators: str(Path("/x")) is "\\x" on Windows, and the
             # fixtures below use POSIX paths. The tests verify anchor logic, not
             # path formatting.
@@ -4539,38 +4567,17 @@ class ProjectFromTackRepoLabel(BeaconTest):
         root = self._root("web")
         self.beacon._tack_repo_label.return_value = "acme/web"
         with self._home(root), \
-             mock.patch.object(self.beacon, "_publish_chips"), \
+             mock.patch.object(self.beacon, "_publish_links"), \
              mock.patch.object(self.beacon, "_discover_icon_at", return_value=None):
             self.beacon._publish_anchor(root)
         self.assertEqual(self.beacon.read_state("anchor.slug"), "acme/web")
         self.assertEqual(self.beacon.read_state("anchor.project"), "acme/web")
 
-    def test_the_project_chip_reads_the_anchored_slug(self):
-        # STATUS-BAR-02: the chip and the tab's line 1 name the project alike.
-        root = self._root("web")
-        self.beacon._tack_repo_label.return_value = "acme/web"
-        published = []
-        with self._home(root), \
-             mock.patch.object(self.beacon, "_detect_branch_info",
-                               return_value=("main", "clean", "", "default")), \
-             mock.patch.object(self.beacon, "resolve_url", return_value=("", "")), \
-             mock.patch.object(self.beacon, "_tack_route_urls", return_value=[]), \
-             mock.patch.object(self.beacon, "_discover_icon_at", return_value=None), \
-             mock.patch.object(self.beacon, "_cli", side_effect=lambda *a: published.append(a)):
-            self.beacon._publish_anchor(root)
-            self.beacon._tack_repo_label.reset_mock()
-            self.beacon._publish_chips(root)
-        chips = [a for a in published if any(str(p).startswith("beacon_project_name=") for p in a)]
-        self.assertEqual(len(chips), 2)
-        for args in chips:
-            self.assertIn("beacon_project_name=acme/web", args)
-        self.beacon._tack_repo_label.assert_not_called()
-
     def test_session_start_clears_a_prior_tenants_slug(self):
         root = self._root("widget")
         self.beacon.write_state("anchor.slug", "acme/web")
         with self._home(root), \
-             mock.patch.object(self.beacon, "_publish_chips"), \
+             mock.patch.object(self.beacon, "_publish_links"), \
              mock.patch.object(self.beacon, "_discover_icon_at", return_value=None):
             self.beacon._publish_anchor(root)
         self.assertIsNone(self.beacon.read_state("anchor.slug"))
@@ -4622,7 +4629,7 @@ class CompactionIsNotAFreshStart(BeaconTest):
         super().setUp()
         self.chip_cwds: list[str] = []
         p = mock.patch.object(
-            self.beacon, "_publish_chips",
+            self.beacon, "_publish_links",
             side_effect=lambda cwd: self.chip_cwds.append(str(cwd).replace("\\", "/")),
         )
         p.start()
@@ -4692,7 +4699,7 @@ class ANestedSessionDoesNotTakeThePane(BeaconTest):
         super().setUp()
         os.environ["ITERM_SESSION_ID"] = self.PANE
         self.addCleanup(os.environ.pop, "CLAUDE_CODE_SESSION_ID", None)
-        chips = mock.patch.object(self.beacon, "_publish_chips")
+        chips = mock.patch.object(self.beacon, "_publish_links")
         chips.start()
         self.addCleanup(chips.stop)
         # Real directories: the wander check (HOOK-08c) shells to git against
@@ -4887,7 +4894,7 @@ class LatestTurn(BeaconTest):
         self.assertIn("at", t)
 
     def test_stop_records_agent_turn_from_transcript(self):
-        with mock.patch.object(self.beacon, "_publish_chips"), \
+        with mock.patch.object(self.beacon, "_publish_links"), \
                 mock.patch.object(self.beacon, "_last_assistant_text",
                                   return_value="Done — all green."):
             self._fire("Stop", {})
@@ -4899,7 +4906,7 @@ class LatestTurn(BeaconTest):
         # A pure tool-use turn yields no assistant text; the prior turn stands
         # rather than the signal blanking.
         self._fire("UserPromptSubmit", {"prompt": "go"})
-        with mock.patch.object(self.beacon, "_publish_chips"), \
+        with mock.patch.object(self.beacon, "_publish_links"), \
                 mock.patch.object(self.beacon, "_last_assistant_text", return_value=None):
             self._fire("Stop", {})
         self.assertEqual(self._turn()["text"], "go")
@@ -4939,7 +4946,7 @@ class LatestTurn(BeaconTest):
     def test_fresh_start_clears_latest_turn(self):
         self.beacon.write_state("latest_turn", json.dumps(
             {"role": "agent", "text": "stale", "at": "x"}))
-        with mock.patch.object(self.beacon, "_publish_chips"):
+        with mock.patch.object(self.beacon, "_publish_links"):
             self._fire("SessionStart", {"cwd": "/work/acme/widget", "source": "startup"})
         self.assertIsNone(self.beacon.read_state("latest_turn"))
 
@@ -4947,7 +4954,7 @@ class LatestTurn(BeaconTest):
         # WIP-14: the full multi-line text is persisted for on-demand fetch,
         # while latest_turn keeps only the single-line excerpt (WIP-11).
         long_turn = "First line of the reply.\nSecond line with detail.\nThird."
-        with mock.patch.object(self.beacon, "_publish_chips"), \
+        with mock.patch.object(self.beacon, "_publish_links"), \
                 mock.patch.object(self.beacon, "_last_assistant_text",
                                   return_value=long_turn):
             self._fire("Stop", {})
@@ -4956,7 +4963,7 @@ class LatestTurn(BeaconTest):
 
     def test_fresh_start_clears_full_turn(self):
         self.beacon.write_state("latest_turn_full", "stale full text")
-        with mock.patch.object(self.beacon, "_publish_chips"):
+        with mock.patch.object(self.beacon, "_publish_links"):
             self._fire("SessionStart", {"cwd": "/work/acme/widget", "source": "startup"})
         self.assertIsNone(self.beacon.read_state("latest_turn_full"))
 
@@ -5047,20 +5054,6 @@ class SessionEndDisengages(BeaconTest):
         self.assertIn(("clear",), self.cli_calls, "Exit must revert badge/tab color")
         self.assertIsNone(self.beacon.read_state("resolved"))
 
-    def test_exit_mid_mode_reverts_profile(self):
-        # A session that ends while in a mode state (done/retro/release/paused)
-        # sits on that mode's profile — the color-only `clear` can't undo its
-        # background, so disengage must swap back to base or the pane keeps its
-        # "powered off" look after exit.
-        self.beacon.apply({**_base_state(), "mode": "done"})
-        self.assertTrue(self._engaged())
-        self.cli_calls.clear()
-        self._fire({"reason": "other"})
-        self.assertIn(
-            ("set-profile", "beacon-dev"), self.cli_calls,
-            "Exit mid-mode must swap the pane back to the base beacon-dev profile",
-        )
-
     def test_clear_reason_keeps_engagement(self):
         # `/clear` ends the session with reason=clear but a fresh SessionStart
         # re-engages the same pane immediately — disengaging would just flicker.
@@ -5093,13 +5086,9 @@ class SessionEndDisengages(BeaconTest):
             "Exit must hand the name back to the interactive title, not leave "
             "it on a template whose vars disengage just blanked",
         )
-        # And after the profile swap: `SetProfile=` resets the name to the target
-        # profile's own (RENDER-05), so a handback emitted first is wiped by it.
-        self.assertGreater(
-            self.cli_calls.index(name_call),
-            self.cli_calls.index(("set-profile", "beacon-dev")),
-            "the name handback must follow the profile swap, which resets the name",
-        )
+        # No profile swap follows to reset it: no mode left the pane on a
+        # profile of its own (RENDER-05).
+        self.assertEqual([c for c in self.cli_calls if c[0] == "set-profile"], [])
 
     def test_name_handback_precedes_blanking_the_title_vars(self):
         # Ordering is the difference between a benign interrupted disengage and a
@@ -5420,8 +5409,8 @@ class EmptyItermIdIsolatesSessions(BeaconTest):
 
     def setUp(self):
         super().setUp()
-        # _publish_anchor → _publish_chips would otherwise shell out to git.
-        p = mock.patch.object(self.beacon, "_publish_chips", side_effect=lambda cwd: None)
+        # _publish_anchor → _publish_links would otherwise shell out to git.
+        p = mock.patch.object(self.beacon, "_publish_links", side_effect=lambda cwd: None)
         p.start()
         self.addCleanup(p.stop)
 
@@ -5483,7 +5472,7 @@ class SessionSeedFallback(BeaconTest):
         os.environ["CLAUDE_CODE_SESSION_ID"] = "sess-Y"
         args = mock.Mock(event="SessionStart")
         payload = {"session_id": "sess-Y", "cwd": "/work/widget", "source": "startup"}
-        with mock.patch.object(self.beacon, "_publish_chips", side_effect=lambda cwd: None):
+        with mock.patch.object(self.beacon, "_publish_links", side_effect=lambda cwd: None):
             with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))):
                 self.beacon.cmd_hook(args)
         os.environ.pop("ITERM_SESSION_ID", None)
@@ -5523,7 +5512,7 @@ class InstallGating(unittest.TestCase):
         returns = {
             "_install_cli_wrapper": Path("/tmp/beacon"),
             "_install_completions": None,
-            "_install_statusline": None,
+            "_retire_statusline": None,
             "_install_shell_source": None,
             "_service_install": True,
             "_restart_installed_service": None,
@@ -5560,7 +5549,7 @@ class InstallGating(unittest.TestCase):
 
     _ITERM_STEPS = ("_install_shell_source", "install_dynamic_profile", "_sync_claude_status")
     _ALWAYS_STEPS = ("_install_cli_wrapper", "_restart_installed_service",
-                     "_install_completions", "_install_statusline")
+                     "_install_completions", "_retire_statusline")
 
     def test_dashboard_only_skips_iterm_steps(self):
         with mock.patch.object(self.beacon, "_is_iterm_installed", return_value=False):
@@ -5756,12 +5745,11 @@ class LayoutRestartOffer(BeaconTest):
         self.assertEqual((out, calls), ("", []))
 
 
-class StatuslineWiring(unittest.TestCase):
-    """STATUSLINE-01: install wires `statusLine` into Claude Code's user
-    settings.json, since nothing else makes the footer row exist. Left as a
-    printed block, the step was skipped or applied to one project's
-    settings.local.json, so the row was absent everywhere else. The write is
-    scoped to that one key and never replaces a statusLine the user chose."""
+class StatuslineRetirement(unittest.TestCase):
+    """STATUS-06: install takes beacon's own `statusLine` out of Claude
+    Code's user settings, where a 2.x install wrote it, since the status panel
+    draws those lines above the prompt and the row would repeat them. A
+    `statusLine` that runs anything else is the user's, and stays."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -5773,45 +5761,30 @@ class StatuslineWiring(unittest.TestCase):
     def _install(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            self.beacon._install_statusline(self.settings)
+            self.beacon._retire_statusline(self.settings)
         return buf.getvalue()
 
-    def _written(self):
-        return json.loads(self.settings.read_text())
-
-    def test_writes_the_block_when_absent(self):
-        self.settings.write_text(json.dumps({"model": "opus"}))
-        self._install()
-        data = self._written()
-        self.assertEqual(data["statusLine"]["command"], "beacon statusline")
-        self.assertEqual(data["model"], "opus", "unrelated settings must survive")
-
-    def test_creates_the_file_when_missing(self):
-        self._install()
-        self.assertEqual(self._written()["statusLine"]["command"], "beacon statusline")
-
-    def test_writes_only_the_keys_naming_the_command(self):
-        self._install()
-        self.assertEqual(set(self._written()["statusLine"]), {"type", "command"})
-
-    def test_an_existing_statusline_is_left_alone(self):
-        mine = {"type": "command", "command": "my-own-prompt"}
-        self.settings.write_text(json.dumps({"statusLine": mine}))
+    def test_beacons_own_statusline_is_removed(self):
+        self.settings.write_text(json.dumps({
+            "model": "opus", "statusLine": {"type": "command", "command": "beacon statusline"}}))
         out = self._install()
-        self.assertEqual(self._written()["statusLine"], mine)
-        self.assertIn("already defines a statusLine", out)
-        self.assertIn("beacon statusline", out, "the block to paste is still shown")
+        self.assertEqual(json.loads(self.settings.read_text()), {"model": "opus"})
+        self.assertIn("removed beacon's statusLine", out)
 
-    def test_rerun_is_a_no_op(self):
+    def test_someone_elses_statusline_is_left_alone(self):
+        mine = {"statusLine": {"type": "command", "command": "my-own-prompt"}}
+        self.settings.write_text(json.dumps(mine))
+        self.assertEqual(self._install(), "")
+        self.assertEqual(json.loads(self.settings.read_text()), mine)
+
+    def test_no_settings_file_is_left_absent(self):
         self._install()
-        out = self._install()
-        self.assertIn("already wired", out)
+        self.assertFalse(self.settings.exists())
 
     def test_unparseable_settings_are_not_clobbered(self):
         self.settings.write_text("{ not json")
-        out = self._install()
+        self._install()
         self.assertEqual(self.settings.read_text(), "{ not json")
-        self.assertIn("unreadable", out)
 
 
 class ClaudeStatusFollowsTabLook(unittest.TestCase):
@@ -5931,11 +5904,13 @@ class ServiceUnit(unittest.TestCase):
         self.assertIn("<string>/x/beacon</string>", out)
         self.assertIn("<string>serve</string>", out)
         self.assertIn("<string>1234</string>", out)
+        self.assertIn(f"<key>BEACON_DATA_DIR</key>\n        <string>{self.beacon.DATA_DIR}</string>", out)
 
     def test_render_systemd_embeds_wrapper_restart_and_port(self):
         out = self.beacon._render_systemd_unit(Path("/x/beacon"), 1234)
         self.assertIn("Restart=always", out)
         self.assertIn("ExecStart=/x/beacon serve --port 1234", out)
+        self.assertIn(f"Environment=BEACON_DATA_DIR={self.beacon.DATA_DIR}", out)
         self.assertIn("WantedBy=default.target", out)
 
     def test_install_launchd_writes_and_loads_idempotently(self):
@@ -6499,12 +6474,13 @@ class JsonPayload(BeaconTest):
         self.beacon.write_mode("release", "cutting v2.5")
         p = self._payload()
         self.assertEqual(p["mode"], {"name": "release", "note": "cutting v2.5",
-                                     "glyph": self.beacon.MODE_SPECS["release"]["glyph"]})
+                                     "glyph": self.beacon.MODE_SPECS["release"]["glyph"],
+                                     "stood_down": False, "inactive": False})
         self.assertNotIn("note", p, "the note rides the mode, never a sibling key")
 
     def test_dev_cycle_reports_the_default_mode(self):
         p = self._payload()
-        self.assertEqual(p["mode"], {"name": "dev", "note": "", "glyph": ""})
+        self.assertEqual(p["mode"], {"name": "dev", "note": "", "glyph": "", "stood_down": False, "inactive": False})
 
     def test_axes_are_separate_keys(self):
         self.beacon.write_mode("release", "")
@@ -6540,11 +6516,11 @@ class JsonPayload(BeaconTest):
         record = self.beacon._resolve_session(self.beacon.session_hash())
         self.assertIsNotNone(record, "the session must resolve into the sessions payload")
         self.assertEqual(single, record["mode"])
-        self.assertEqual(sorted(single), ["glyph", "name", "note"])
+        self.assertEqual(sorted(single), ["glyph", "inactive", "name", "note", "stood_down"])
 
 
 class StatusLineProvider(BeaconTest):
-    """STATUSLINE-01: the Claude Code status-line provider (the footer row Claude
+    """STATUS-01: the Claude Code status-line provider (the footer row Claude
     owns, no terminal overlap) prints the pause reason and the resolved URL as an
     OSC-8 link — empty otherwise, since project/task/status are carried by the
     tab."""
@@ -6553,11 +6529,11 @@ class StatusLineProvider(BeaconTest):
         buf = io.StringIO()
         with mock.patch.object(self.beacon.sys, "stdin", io.StringIO('{"cwd":"/x"}')), \
              contextlib.redirect_stdout(buf):
-            self.beacon.cmd_statusline(self.beacon.argparse.Namespace())
+            sys.stdout.write("".join(line + "\n" for line in self.beacon._status_lines()))
         return buf.getvalue()
 
     def test_a_note_renders_its_markdown_emphasis(self):
-        # STATUSLINE-01a: the same note reaches line 2 of the tab (TITLE-05a),
+        # STATUS-01a: the same note reaches line 2 of the tab (TITLE-05a),
         # so the two surfaces must not disagree about what its markers meant.
         self.beacon.write_mode("pause", "pick this up with **anchor**")
         out = self._run()
@@ -6705,6 +6681,16 @@ class StatusLineProvider(BeaconTest):
                     title="Some issue summary")
         self.assertEqual(self._lines(), ["#4"])
 
+    def test_an_issue_filed_this_session_carries_its_title_on_its_own_line(self):
+        # Filing it is the session's own act, so it earns the width; the issues
+        # it only picked up keep sharing the bare line under it.
+        self._touch("#9", "https://x.test/w/pull/9", "gh:acme/widgets", title="Rework the cart")
+        self._touch("#4", "https://x.test/w/issues/4", "gh:acme/widgets", title="Old context")
+        self._touch("#5", "https://x.test/w/issues/5", "gh:acme/widgets", title="More context")
+        self._touch("#12", "https://x.test/w/issues/12", "gh:acme/widgets", title="Cart drops items")
+        self.beacon.write_state("announced.filed", json.dumps(["https://x.test/w/issues/12"]))
+        self.assertEqual(self._lines(), ["#9 Rework the cart", "#12 Cart drops items", "#5 · #4"])
+
     def test_a_long_title_is_ellipsized(self):
         self._touch("#9", "https://x.test/w/pull/9", "gh:acme/widgets", title="x" * 200)
         title = self._lines()[0].split(" ", 1)[1]
@@ -6767,7 +6753,7 @@ def _gl_issue(project, n):
 
 
 class StatusLineLinks(BeaconTest):
-    """STATUSLINE-03 (#66): each CR is titled from its own forge record, CRs
+    """STATUS-03 (#66): each CR is titled from its own forge record, CRs
     that wait on each other render as a tree, a CR names the issues it closes,
     and an issue brings what it links to onto the row."""
 
@@ -6789,7 +6775,7 @@ class StatusLineLinks(BeaconTest):
         with mock.patch.dict(os.environ, env), \
              mock.patch.object(self.beacon.sys, "stdin", io.StringIO("{}")), \
              contextlib.redirect_stdout(buf):
-            self.beacon.cmd_statusline(self.beacon.argparse.Namespace())
+            sys.stdout.write("".join(line + "\n" for line in self.beacon._status_lines()))
         return buf.getvalue()
 
     def _lines(self, columns=None):
@@ -6814,8 +6800,8 @@ class StatusLineLinks(BeaconTest):
             "theme!3",
             "agent!47",
             "toolbox!159",
-            "  site!5",
-            "    skills!14",
+            "  ↳ site!5",
+            "    ↳ skills!14",
         ])
 
     def test_crs_outside_the_graph_keep_one_line_above_it(self):
@@ -6823,7 +6809,7 @@ class StatusLineLinks(BeaconTest):
         self._touch(_mr("site", 2), waits_on=[_mr("lib", 54)])
         self._touch(_mr("other", 7))
         self._touch(_mr("more", 8))
-        self.assertEqual(self._lines(), ["more!8 · other!7", "lib!54", "  site!2"])
+        self.assertEqual(self._lines(), ["more!8 · other!7", "lib!54", "  ↳ site!2"])
 
     def test_a_branch_reads_under_its_own_parent(self):
         # A ← B ← C and A ← D: C belongs under B, not under the block of every
@@ -6833,7 +6819,7 @@ class StatusLineLinks(BeaconTest):
         self._touch(b, waits_on=[a])
         self._touch(c, waits_on=[b])
         self._touch(d, waits_on=[a])
-        self.assertEqual(self._lines(), ["!1", "  !4", "  !2", "    !3"])
+        self.assertEqual(self._lines(), ["!1", "  ↳ !4", "  ↳ !2", "    ↳ !3"])
 
     def test_a_dependency_off_the_row_draws_no_tree(self):
         self._touch(_mr("site", 5), waits_on=[_mr("gone", 1)])
@@ -6845,7 +6831,7 @@ class StatusLineLinks(BeaconTest):
         self._touch(b, waits_on=[a])
         lines = self._lines()
         self.assertEqual(len(lines), 2)
-        self.assertEqual({line.strip() for line in lines}, {"!1", "!2"})
+        self.assertEqual({line.strip().removeprefix("↳ ") for line in lines}, {"!1", "!2"})
 
     def test_a_cycle_keeps_the_edges_of_what_waits_on_it(self):
         a, b, c = _mr("x", 1), _mr("x", 2), _mr("x", 3)
@@ -6869,7 +6855,7 @@ class StatusLineLinks(BeaconTest):
     def test_issues_that_block_each_other_form_a_tree(self):
         self._touch(_gl_issue("site", 1))
         self._touch(_gl_issue("site", 2), waits_on=[_gl_issue("site", 1)])
-        self.assertEqual(self._lines(), ["#1", "  #2"])
+        self.assertEqual(self._lines(), ["#1", "  ↳ #2"])
 
     def test_an_over_wide_line_shortens_titles_before_dropping_them(self):
         self._touch(_mr("site", 5), title="A" * 60)
@@ -6944,7 +6930,7 @@ class StatusLineLinks(BeaconTest):
         self._touch(tip, stacked_on=[mid])
         self._touch(_mr("site", 5), waits_on=[_mr("toolbox", 159)])
         self.assertEqual(self._lines(), [
-            "toolbox!159", "  site!5",
+            "toolbox!159", "  ↳ site!5",
             "site!20", "  └ !21", "    └ !22",
         ])
 
@@ -6961,6 +6947,24 @@ class StatusLineLinks(BeaconTest):
         self._touch(tip, stacked_on=[base], waits_on=[other])
         self.assertEqual(self._lines(), ["site!20", "toolbox!159", "  └ site!21"])
 
+    def test_two_stacks_off_one_base_fork_and_a_rail_holds_the_column(self):
+        base, left, left_tip, right = _mr("site", 20), _mr("site", 21), _mr("site", 23), _mr("site", 22)
+        self._touch(base)
+        self._touch(right, stacked_on=[base])
+        self._touch(left, stacked_on=[base])
+        self._touch(left_tip, stacked_on=[left])
+        self.assertEqual(self._lines(), ["!20", "  ├ !21", "  │ └ !23", "  └ !22"])
+        raw = self._raw()
+        for glyph in ("├ ", "│ ", "└ "):
+            self.assertIn(f"\033[{self.beacon.STATUSLINE_TREE_SGR}m{glyph}\033[0m", raw)
+
+    def test_a_lone_stack_never_forks(self):
+        base, mid, tip = _mr("site", 20), _mr("site", 21), _mr("site", 22)
+        self._touch(base)
+        self._touch(mid, stacked_on=[base])
+        self._touch(tip, stacked_on=[mid])
+        self.assertEqual(self._lines(), ["!20", "  └ !21", "    └ !22"])
+
     def test_a_merged_base_lifts_its_stack_a_level(self):
         self.beacon.write_state("session_started_at", "2026-10-13T09:00:00+00:00")
         base, mid, tip = _mr("site", 20), _mr("site", 21), _mr("site", 22)
@@ -6974,6 +6978,30 @@ class StatusLineLinks(BeaconTest):
         self.assertEqual(self._lines(), ["!5 Add a settings page"])
         self._touch(_mr("lib", 9))
         self.assertEqual(self._lines(), ["lib!9 · site!5 Add a settings page"])
+
+    def test_a_row_wholly_in_another_project_names_it(self):
+        self.beacon.write_state("resolved.project_id",
+                                self.beacon._project_id_from_url(_gl_issue("site", 1)))
+        self._touch(_gl_issue("lib", 201))
+        self.assertEqual(self._lines(), ["lib#201"])
+
+    def test_an_ssh_remote_with_a_port_matches_its_web_urls(self):
+        with mock.patch.object(self.beacon, "_project_root_at", return_value=Path("/w")), \
+                mock.patch.object(self.beacon, "_origin_url_at",
+                                  return_value="ssh://git@gitlab.example.com:2222/g/p.git"):
+            home = self.beacon._project_full_at(Path("/w"))
+        self.assertEqual(home, self.beacon._project_id_from_url("https://gitlab.example.com/g/p/-/issues/1"))
+
+    def test_a_checkout_with_no_remote_names_a_forge_ref(self):
+        self.beacon.write_state("resolved.project_id", "local:/work/ai-tools")
+        self._touch(_gl_issue("lib", 201))
+        self.assertEqual(self._lines(), ["lib#201"])
+
+    def test_a_row_wholly_in_the_sessions_project_reads_bare(self):
+        self.beacon.write_state("resolved.project_id",
+                                self.beacon._project_id_from_url(_gl_issue("site", 1)))
+        self._touch(_gl_issue("site", 201))
+        self.assertEqual(self._lines(), ["#201"])
 
     def test_a_delivered_ref_in_another_project_qualifies_the_row(self):
         self.beacon.write_state("session_started_at", "2026-10-13T09:00:00+00:00")
@@ -6991,7 +7019,7 @@ class StatusLineLinks(BeaconTest):
         b = self.beacon
         self.assertIn(f"\033[{b.STATUSLINE_CR_SGR}m\033]8;;{base}\a!20", out)
         self.assertIn(f"\033[{b.STATUSLINE_CR_BLOCKED_SGR}m\033]8;;{tip}\a!21", out)
-        self.assertIn(f"  \033[{b.STATUSLINE_STACK_LEAD_SGR}m└ \033[0m\033[{b.STATUSLINE_CR_BLOCKED_SGR}m",
+        self.assertIn(f"  \033[{b.STATUSLINE_TREE_SGR}m└ \033[0m\033[{b.STATUSLINE_CR_BLOCKED_SGR}m",
                       out)
         self.assertIn(f"\033[{b.STATUSLINE_ISSUE_SGR}m\033]8;;{_gl_issue('site', 1)}\a#1", out)
         self.assertIn(f"\033[{b.STATUSLINE_ISSUE_BLOCKED_SGR}m\033]8;;{_gl_issue('site', 2)}\a#2",
@@ -7021,12 +7049,12 @@ class StatusLineLinks(BeaconTest):
         self._touch(_mr("site", 1))
         self._touch(_mr("site", 2), title="C" * 80, waits_on=[_mr("site", 1)])
         line = self._lines(columns=40)[1]
-        self.assertTrue(line.startswith("  !2 C"))
+        self.assertTrue(line.startswith("  ↳ !2 C"))
         self.assertLessEqual(self.beacon._visible_width(line), 40)
 
 
 class LinksExpansion(BeaconTest):
-    """STATUSLINE-03 *Expansion*: one hop out from each issue the session put on
+    """STATUS-03 *Expansion*: one hop out from each issue the session put on
     the row, never displacing what the session touched itself."""
 
     def setUp(self):
@@ -7136,7 +7164,7 @@ class LinksExpansion(BeaconTest):
 
 
 class StackExpansion(BeaconTest):
-    """STATUSLINE-03 *Expansion*, stacks: a CR the session touched brings the
+    """STATUS-03 *Expansion*, stacks: a CR the session touched brings the
     open CRs it is stacked on, down to the bottom of the stack, so the row draws
     the whole tree rather than the top of it."""
 
@@ -7165,7 +7193,7 @@ class StackExpansion(BeaconTest):
         buf = io.StringIO()
         with mock.patch.object(self.beacon.sys, "stdin", io.StringIO("{}")), \
              contextlib.redirect_stdout(buf):
-            self.beacon.cmd_statusline(self.beacon.argparse.Namespace())
+            sys.stdout.write("".join(line + "\n" for line in self.beacon._status_lines()))
         plain = re.sub(r"\x1b\]8;;[^\a]*\a|\x1b\[[0-9;]*m", "", buf.getvalue())
         return [line.replace(self.beacon.STATUSLINE_INDENT_GUARD, "")
                 for line in plain.rstrip("\n").split("\n")]
@@ -7684,52 +7712,6 @@ class SpawnLinksRefresh(unittest.TestCase):
         self._spawn().assert_not_called()
 
 
-class StatusBarLayout(unittest.TestCase):
-    """STATUS-BAR-02: the strip is `↖ web · project ←spring→ branch ↗ code`.
-    Each edge pairs an action with the data it acts on; the review chip was
-    dropped for lack of use, and with nothing centred one spring suffices."""
-
-    def _layout(self):
-        return _render_profile_template()["Status Bar Layout"]["components"]
-
-    def _action_titles(self):
-        return [c["configuration"]["knobs"]["action"]["title"]
-                for c in self._layout()
-                if c["class"] == "iTermStatusBarActionComponent"]
-
-    def test_the_two_action_chips_bookend_the_strip(self):
-        self.assertEqual(self._action_titles(), ["↖ web", "↗ code"])
-
-    def test_the_spring_sits_behind_web_leaving_one_right_hand_cluster(self):
-        # `↖ web` alone at the left edge; the spring then pushes project, its
-        # branch, and `↗ code` together on the right, so the identity sits
-        # beside the branch it belongs to rather than across the strip from it.
-        comps = self._layout()
-        classes = [c["class"] for c in comps]
-        self.assertEqual(classes.count("iTermStatusBarSpringComponent"), 1)
-        self.assertEqual(comps[0]["configuration"]["knobs"]["action"]["title"], "↖ web")
-        self.assertEqual(classes.index("iTermStatusBarSpringComponent"), 1)
-        self.assertEqual(
-            comps[2]["configuration"]["knobs"]["expression"],
-            r"\(user.beacon_project_name?)")
-        self.assertEqual(comps[-1]["configuration"]["knobs"]["action"]["title"], "↗ code")
-
-    def test_every_chip_expression_renders_blank_when_unset(self):
-        # iTerm2 3.7.5+ prints `[undef: <var>]` in an Interpolated String
-        # component for a variable nothing set, which is every beacon var in a
-        # pane the shell integration never ran in. `?` keeps those blank.
-        for comp in self._layout():
-            expr = comp["configuration"]["knobs"].get("expression")
-            if expr is not None:
-                with self.subTest(expr=expr):
-                    self.assertRegex(expr, r"^\\\(user\.beacon_[a-z_]+\?\)$")
-
-    def test_review_chip_is_gone(self):
-        template = (REPO_ROOT / "iterm" / "profile.json.template").read_text(encoding="utf-8")
-        self.assertNotIn("⇄ review", template)
-        self.assertNotIn("beacon review", template)
-
-
 class ReviewFeatureRemoved(BeaconTest):
     """CMD-16 retired: the branch-review subcommand goes with its chip. Reviewing
     a diff is a job other tools own; beacon's is reporting session state."""
@@ -8186,7 +8168,7 @@ class DocsCiteRealPaths(unittest.TestCase):
     claim a reader trusts and no test was watching."""
 
     DOCS = ("README.md", "AGENTS.md", "docs/README.md", "docs/iterm/layout.md",
-            "docs/statusbar.md", "docs/palette.md", "docs/why.md", "docs/demo.md")
+            "docs/statusline.md", "docs/palette.md", "docs/why.md", "docs/demo.md")
 
     # A backticked repo-relative path: it must carry a slash, which is what
     # separates `hooks/` and `iterm/make-bg.py` from a bare `config.json` that
@@ -8268,6 +8250,69 @@ class PaletteHexesRestatedElsewhere(unittest.TestCase):
                     re.search(rf"--{state}:\s*#{hex6}\b", html),
                     f"dashboard/index.html: --{state} is not #{hex6}")
 
+    def test_the_spec_color_table_matches_the_status_panel(self):
+        """THEME-03 calls its hexes authoritative, so the hooks module that draws
+        them is compared to the table rather than trusted to agree."""
+        documented = dict(re.findall(
+            r"\| `((?:WEB|CODE)_HUE|BRANCH_HUE\.\w+)`\s*\| `(#[0-9a-f]{6})`",
+            (REPO_ROOT / "SPEC.md").read_text(encoding="utf-8")))
+        module = (REPO_ROOT / "hooks" / "status-panel.tsx").read_text(encoding="utf-8")
+        drawn = dict(re.findall(r"const ((?:WEB|CODE)_HUE) = '(#[0-9a-f]{6})'", module))
+        branch = re.search(r"const BRANCH_HUE[^{]*\{([^}]*)\}", module).group(1)
+        drawn.update({f"BRANCH_HUE.{k}": v for k, v in re.findall(r"(\w+): '(#[0-9a-f]{6})'", branch)})
+        self.assertEqual(len(documented), 6, documented)
+        self.assertEqual(documented, drawn)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_the_dashboard_script_parses(self):
+        """One syntax error stops the whole dashboard, and the page has no build
+        step to catch it: a CSS escape like `\\00a0` inside the pop-out's
+        template-literal stylesheet is an octal escape JavaScript refuses."""
+        html = (REPO_ROOT / "dashboard" / "index.html").read_text(encoding="utf-8")
+        scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S)
+        self.assertTrue(scripts)
+        for i, script in enumerate(scripts):
+            with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
+                f.write(script)
+            self.addCleanup(os.unlink, f.name)
+            r = subprocess.run(["node", "--check", f.name], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, f"inline script {i}: {r.stderr}")
+
+    def test_the_dashboard_cards_take_the_ribbon_hue(self):
+        """WIP-17: a moded card echoes the status panel's ribbon, so its tint is
+        the mode's `band`, and a mode with no ribbon leaves its card plain."""
+        html = (REPO_ROOT / "dashboard" / "index.html").read_text(encoding="utf-8")
+        drawn = dict(re.findall(r"\.card\.mode-(\w+)\s*\{\s*--mode-band:\s*(#[0-9a-f]{6});", html))
+        bands = {m: spec["band"] for m, spec in self.beacon.MODE_SPECS.items() if spec.get("band")}
+        self.assertEqual(drawn, bands)
+
+    def test_the_mode_ribbon_meets_wcag_aa(self):
+        """A mode's ribbon in the status panel is text on its `band` hue, so both
+        of the panel's ribbon foregrounds must clear WCAG 2.x AA for body text
+        (4.5:1) on every band. Read from the hooks module so the two can't drift."""
+        module = (REPO_ROOT / "hooks" / "status-panel.tsx").read_text(encoding="utf-8")
+        fgs = dict(re.findall(r"const (RIBBON_(?:TEXT|HINT)) = '(#[0-9a-f]{6})'", module))
+        self.assertEqual(set(fgs), {"RIBBON_TEXT", "RIBBON_HINT"})
+
+        def luminance(hexstr):
+            channels = [int(hexstr.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+            r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+                       for c in channels)
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+        bands = {m: spec["band"] for m, spec in self.beacon.MODE_SPECS.items() if spec.get("band")}
+        # The sweep's inactive look draws its own ribbon, so it clears the same bar.
+        bands.update({f"{m}.inactive": spec["inactive"]["band"]
+                      for m, spec in self.beacon.MODE_SPECS.items() if spec.get("inactive")})
+        self.assertIn("pause", bands)
+        self.assertIn("pause.inactive", bands)
+        for mode, band in bands.items():
+            for name, fg in fgs.items():
+                with self.subTest(mode=mode, fg=name):
+                    hi, lo = sorted((luminance(fg), luminance(band)), reverse=True)
+                    ratio = (hi + 0.05) / (lo + 0.05)
+                    self.assertGreaterEqual(ratio, 4.5, f"{name} {fg} on {mode} {band}: {ratio:.2f}:1")
+
     def test_the_palette_doc_shows_each_hue(self):
         doc = (REPO_ROOT / "docs" / "palette.md").read_text(encoding="utf-8")
         for state, hex6 in self.beacon.COLOR_PALETTE.items():
@@ -8275,40 +8320,6 @@ class PaletteHexesRestatedElsewhere(unittest.TestCase):
                 self.assertTrue(
                     f"#{hex6}" in doc,
                     f"docs/palette.md does not show #{hex6} for {state}")
-
-    def test_the_spec_chip_table_matches_the_profile_it_documents(self):
-        """THEME-03 calls its hexes authoritative and the template derived from
-        them, so nothing caught the table going stale: the branch rows named
-        green/orange/comment for a whole revision while the profile rendered
-        cyan/yellow/orange. Reading both and comparing is what the claim of
-        authority was resting on."""
-        documented = dict(re.findall(
-            r"\| `(beacon_branch_\w+)`\s*\| `#([0-9a-f]{6})`",
-            (REPO_ROOT / "SPEC.md").read_text(encoding="utf-8")))
-        self.assertTrue(documented, "SPEC.md documents no branch chips")
-
-        seen = 0
-        for comp in _render_profile_template()["Status Bar Layout"]["components"]:
-            knobs = comp["configuration"].get("knobs", {})
-            expr = str(knobs.get("expression", ""))
-            color = knobs.get("shared text color")
-            if "beacon_branch" not in expr or not color:
-                continue
-            seen += 1
-            slot = expr.split("user.")[-1].rstrip(")?")
-            with self.subTest(slot=slot):
-                hex6 = documented.get(slot)
-                self.assertIsNotNone(hex6, f"SPEC.md documents no {slot}")
-                want = self.beacon._hex_to_color_components(hex6)
-                for channel in ("Red Component", "Green Component",
-                                "Blue Component"):
-                    self.assertAlmostEqual(
-                        color[channel], want[channel], places=3,
-                        msg=f"SPEC.md documents {slot} as #{hex6}, but the "
-                            f"profile's {channel} is {color[channel]}")
-        self.assertEqual(seen, len(documented),
-                         "the profile and SPEC.md carry different branch chips")
-
 
 def _load_beacon_iterm():
     path = REPO_ROOT / "bin" / "beacon-iterm"
@@ -8331,6 +8342,13 @@ class ConfigureLayoutAudit(unittest.TestCase):
         def fake_run(cmd, *a, **k):
             if record is not None:
                 record.append(cmd)
+            if list(cmd[:2]) == ["defaults", "export"]:
+                # A keymap row reads the domain as XML (`_read_key_binding`).
+                keymap = {}
+                if values.get("GlobalKeyMap"):
+                    keymap[self.iterm.PICK_KEY_ENTRY] = {
+                        "Action": 10, "Text": values["GlobalKeyMap"].removeprefix("send ESC ")}
+                return subprocess.CompletedProcess(cmd, 0, stdout=plistlib.dumps({"GlobalKeyMap": keymap}), stderr=b"")
             key = cmd[-1]
             if key in values:
                 return subprocess.CompletedProcess(cmd, 0, stdout=values[key] + "\n", stderr="")
@@ -8352,11 +8370,44 @@ class ConfigureLayoutAudit(unittest.TestCase):
 
     def test_drift_exits_nonzero_and_names_setting(self):
         vals = self._aligned()
-        del vals["StatusBarPosition"]
+        del vals["HTMLTabTitles"]
         code, out = self._run(vals)
         self.assertEqual(code, 1)
-        self.assertIn("StatusBarPosition", out)
+        self.assertIn("HTMLTabTitles", out)
         self.assertIn("1 of", out)
+
+    def test_cmd_k_is_bound_to_send_the_pick_sequence(self):
+        """FOCUS-09: one GlobalKeyMap entry, added beside the user's own, sending
+        ESC and the CSI-u form of ⌘K."""
+        row = next(s for s in self.iterm.RECOMMENDED_LAYOUT if s["type"] == "keymap")
+        self.assertEqual(row["entry"], "0x6b-0x100000-0x28-0x1")
+        args = self.iterm._defaults_write_args(row)
+        self.assertEqual(args[:2], ["-dict-add", row["entry"]])
+        self.assertIn("<integer>10</integer>", args[2])
+        self.assertIn("<string>[107;9u</string>", args[2])
+        drifted = self._aligned()
+        drifted["GlobalKeyMap"] = None
+        code, out = self._run(drifted)
+        self.assertEqual(code, 1)
+        self.assertIn("GlobalKeyMap", out)
+
+    def test_cmd_k_on_an_unset_key_map_keeps_iterms_stock_bindings(self):
+        """iTerm2 reads its bundled global bindings only while `GlobalKeyMap` is
+        unset, so the first write carries them ahead of ⌘K."""
+        row = next(s for s in self.iterm.RECOMMENDED_LAYOUT if s["type"] == "keymap")
+        stock = {"0xf729-0x100000": {"Action": 5, "Text": ""}}
+        args = self.iterm._defaults_write_args(row, stock)
+        self.assertEqual(args[:2], ["-dict-add", "0xf729-0x100000"])
+        self.assertIn("<integer>5</integer>", args[2])
+        self.assertEqual(args[3], row["entry"])
+        self.assertEqual(self.iterm._defaults_write_args(row, {})[:2], ["-dict-add", row["entry"]])
+        unset = subprocess.CompletedProcess([], 0, stdout=plistlib.dumps({"HideTab": False}), stderr=b"")
+        with mock.patch("subprocess.run", return_value=unset), \
+                mock.patch("builtins.open", mock.mock_open(read_data=plistlib.dumps(stock))):
+            self.assertEqual(self.iterm._global_key_map_seed(), stock)
+        held = subprocess.CompletedProcess([], 0, stdout=plistlib.dumps({"GlobalKeyMap": {}}), stderr=b"")
+        with mock.patch("subprocess.run", return_value=held):
+            self.assertEqual(self.iterm._global_key_map_seed(), {})
 
     def test_tab_bar_stays_visible_at_one_tab(self):
         # A single-pane window is where most sessions live, and iTerm2 hides the
@@ -8454,11 +8505,6 @@ class ConfigureLayoutAudit(unittest.TestCase):
         self.assertEqual(self._spec("MinimalTabStyleOutlineStrength")["want"], "0.8")
         self.assertEqual(self._spec("ColoredUnselectedTabTextProminence")["want"], "0.3")
 
-    def test_status_bar_sits_at_the_top(self):
-        # The bottom of the pane is Claude Code's, where beacon renders its own
-        # status line.
-        self.assertEqual(self._spec("StatusBarPosition")["want"], "0")
-
     def _spec(self, key):
         for s in self.iterm.RECOMMENDED_LAYOUT:
             if s["key"] == key:
@@ -8473,7 +8519,7 @@ class ConfigureLayoutAudit(unittest.TestCase):
         record = []
         self._run(self._aligned(), record=record)
         self.assertTrue(record)
-        allowed = (["defaults", "read"], ["osascript", "-e"])
+        allowed = (["defaults", "read"], ["defaults", "export"], ["osascript", "-e"])
         for cmd in record:
             self.assertIn(list(cmd[:2]), [list(a) for a in allowed],
                           f"configure must only read, never write: {cmd}")
@@ -8613,11 +8659,11 @@ class ConfigureLayoutWrite(unittest.TestCase):
                 mock.patch("subprocess.Popen",
                                   side_effect=lambda cmd, *a, **k: popen.append(cmd) or mock.Mock()), \
                 contextlib.redirect_stdout(io.StringIO()):
-            self.iterm.cmd_configure(self._args(keys="StatusBarPosition"))
+            self.iterm.cmd_configure(self._args(keys="HTMLTabTitles"))
         self.assertEqual(len(popen), 1)
         helper = popen[0][-1]
         self.assertIn("configure --write --yes --tab-style minimal --tab-font-size 16 --tab-vertical-padding 0 --pane-title-bar off --keys", helper)
-        self.assertIn("StatusBarPosition", helper)
+        self.assertIn("HTMLTabTitles", helper)
         self.assertNotIn("pgrep", helper,
                          "the helper would fall through before iTerm2 finished quitting")
         self.assertIn("is running", helper)
@@ -9161,15 +9207,6 @@ class Doctor(unittest.TestCase):
         self.assertEqual(payload["errors"][0]["detail"], "boom")
         self.assertTrue(payload["log"].endswith("errors.log"))
 
-    def test_a_disagreeing_data_dir_pointer_is_a_failure(self):
-        """The trap the pointer exists to prevent: hooks writing state that the
-        wrapper, dashboard, and status line never read."""
-        with mock.patch.object(self.beacon, "_read_data_dir_pointer",
-                               return_value=Path("/somewhere/else")):
-            checks = self.beacon._doctor_checks()
-        pointer = [c for c in checks if c["name"] == "pointer"][0]
-        self.assertEqual(pointer["status"], self.beacon._DOCTOR_BAD)
-
     def test_adapterless_box_is_not_a_failure(self):
         """iTerm2 is optional by design (NFR-06) — the sessions view is the
         terminal-agnostic half."""
@@ -9298,150 +9335,6 @@ class ItermHandleGuard(unittest.TestCase):
         self.assertNotIn("do shell script", pane["detail"])
 
 
-class ProfileBakedPaths(unittest.TestCase):
-    """A status-bar button reads the pane's cwd out of a directory baked into
-    the profile when it was rendered, so beacon moving (a reinstall from a
-    different marketplace, a version bump) leaves the buttons reading a
-    directory nothing writes. The button then alerts that the session has no
-    working directory — indistinguishable, from the user's side, from a pane
-    beacon really isn't tracking. `doctor` is where the two are told apart."""
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.beacon = _load_beacon(Path(tmp.name))
-        home = tempfile.TemporaryDirectory()
-        self.addCleanup(home.cleanup)
-        patcher = mock.patch("pathlib.Path.home", return_value=Path(home.name))
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.profiles = (Path(home.name) / "Library" / "Application Support"
-                         / "iTerm2" / "DynamicProfiles")
-        ok, msg = self.beacon.install_dynamic_profile()
-        self.assertTrue(ok, msg)
-        self.want = ({self.beacon.BASE_PROFILE_NAME}
-                     | {s["profile"] for s in self.beacon._derived_profile_specs()})
-
-    def _rewrite(self, stem, old, new):
-        # Both sides are encoded the way the installer encodes them, because
-        # the file holds each path inside a JSON string: on Windows that is
-        # `C:\\Users\\...`, which a search for the bare path never finds.
-        def encoded(value):
-            return json.dumps(str(value))[1:-1]
-        path = self.profiles / f"{stem}.json"
-        body = path.read_text()
-        self.assertIn(encoded(old), body, f"{stem} does not carry {old}")
-        path.write_text(body.replace(encoded(old), encoded(new)))
-
-    def _check(self):
-        return self.beacon._doctor_profile_paths(self.profiles, self.want)
-
-    def test_the_values_read_back_are_the_ones_the_template_carries(self):
-        # Against the template rather than a rendered file: this is the assert
-        # that fails if the button's shell one-liner is reshaped, which is what
-        # the values are recovered by.
-        baked = self.beacon._profile_baked_paths(_render_profile_template())
-        self.assertEqual(baked, {"cache_dir": "/x/cache", "python": "/x/python3",
-                                 "script": "/x/scripts/beacon"})
-
-    def test_a_profile_carrying_no_action_button_reads_back_as_nothing(self):
-        profile = _render_profile_template()
-        profile["Status Bar Layout"]["components"] = []
-        self.assertIsNone(self.beacon._profile_baked_paths(profile))
-
-    def test_a_fresh_render_is_clean(self):
-        status, detail = self._check()
-        self.assertEqual(status, self.beacon._DOCTOR_OK, detail)
-        self.assertIn(str(self.beacon.CACHE_DIR), detail)
-
-    def test_a_cache_dir_from_another_install_is_a_fault(self):
-        for stem in self.want:
-            self._rewrite(stem, str(self.beacon.CACHE_DIR), "/gone/beacon-other/cache")
-        status, detail = self._check()
-        self.assertEqual(status, self.beacon._DOCTOR_BAD)
-        # Both halves: which directory the buttons read, and which one hooks
-        # write — the mismatch is the finding, neither path alone.
-        self.assertIn("/gone/beacon-other/cache", detail)
-        self.assertIn(str(self.beacon.CACHE_DIR), detail)
-        self.assertIn("refresh-iterm-profiles", detail)
-
-    def test_a_finding_every_profile_shares_is_reported_once(self):
-        for stem in self.want:
-            self._rewrite(stem, str(self.beacon.CACHE_DIR), "/gone/beacon-other/cache")
-        _, detail = self._check()
-        self.assertEqual(detail.count("/gone/beacon-other/cache"), 1)
-        for stem in self.want:
-            self.assertNotIn(stem, detail)
-
-    def test_only_the_profile_that_drifted_is_named(self):
-        self._rewrite("beacon-done", str(self.beacon.CACHE_DIR), "/gone/other/cache")
-        status, detail = self._check()
-        self.assertEqual(status, self.beacon._DOCTOR_BAD)
-        self.assertIn("beacon-done", detail)
-        self.assertNotIn(self.beacon.BASE_PROFILE_NAME, detail)
-
-    def test_a_script_that_is_gone_is_a_fault(self):
-        script = str(self.beacon.PLUGIN_ROOT / "scripts" / "beacon")
-        for stem in self.want:
-            self._rewrite(stem, script, "/gone/beacon/2.9.0/scripts/beacon")
-        status, detail = self._check()
-        self.assertEqual(status, self.beacon._DOCTOR_BAD)
-        self.assertIn("/gone/beacon/2.9.0/scripts/beacon", detail)
-
-    def test_an_interpreter_that_is_gone_is_a_fault(self):
-        for stem in self.want:
-            # Bare, not quoted: the file holds the value inside a JSON string,
-            # where every quote around it is escaped.
-            self._rewrite(stem, sys.executable, "/gone/python3")
-        status, detail = self._check()
-        self.assertEqual(status, self.beacon._DOCTOR_BAD)
-        self.assertIn("/gone/python3", detail)
-
-    def test_buttons_pointed_at_another_checkout_are_a_note_not_a_fault(self):
-        # Running the buttons against a working tree is how beacon is developed,
-        # so this is worth saying and not worth failing on.
-        other = Path(self._other_checkout())
-        script = str(self.beacon.PLUGIN_ROOT / "scripts" / "beacon")
-        for stem in self.want:
-            self._rewrite(stem, script, str(other))
-        status, detail = self._check()
-        self.assertEqual(status, self.beacon._DOCTOR_WARN, detail)
-        self.assertIn(str(other), detail)
-        self.assertIn(script, detail)
-
-    def _other_checkout(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        path = Path(tmp.name) / "scripts"
-        path.mkdir()
-        (path / "beacon").write_text("#!/usr/bin/env python3\n")
-        return path / "beacon"
-
-    def test_doctor_reports_the_check_beside_the_profiles_it_covers(self):
-        for stem in self.want:
-            self._rewrite(stem, str(self.beacon.CACHE_DIR), "/gone/beacon-other/cache")
-        with mock.patch.object(self.beacon, "_is_iterm_installed", return_value=True), \
-                mock.patch.object(self.beacon, "_iterm_prefs", return_value=None), \
-                mock.patch.object(self.beacon, "_is_iterm_running", return_value=False):
-            checks = self.beacon._doctor_checks()
-        paths = [c for c in checks if c["name"] == "profile paths"][0]
-        self.assertEqual(paths["status"], self.beacon._DOCTOR_BAD)
-        self.assertEqual(paths["section"], "iTerm2")
-
-    def test_missing_profiles_are_not_also_reported_as_bad_paths(self):
-        # `profiles` already says to re-render; a second line naming the same
-        # command is noise, and every present profile is fine here.
-        (self.profiles / "beacon-done.json").unlink()
-        with mock.patch.object(self.beacon, "_is_iterm_installed", return_value=True), \
-                mock.patch.object(self.beacon, "_iterm_prefs", return_value=None), \
-                mock.patch.object(self.beacon, "_is_iterm_running", return_value=False):
-            checks = self.beacon._doctor_checks()
-        self.assertEqual([c for c in checks if c["name"] == "profile paths"], [])
-        self.assertEqual(
-            [c for c in checks if c["name"] == "profiles"][0]["status"],
-            self.beacon._DOCTOR_BAD)
-
-
 class ProfilesShadowedBySavedCopies(unittest.TestCase):
     """iTerm2 3.7.0 stopped reading the `Dynamic` tag and started reading an
     `Is Dynamic Profile` key its loader writes. Profiles it saved before the
@@ -9463,8 +9356,7 @@ class ProfilesShadowedBySavedCopies(unittest.TestCase):
                          / "iTerm2" / "DynamicProfiles")
         ok, msg = self.beacon.install_dynamic_profile()
         self.assertTrue(ok, msg)
-        self.want = ({self.beacon.BASE_PROFILE_NAME}
-                     | {s["profile"] for s in self.beacon._derived_profile_specs()})
+        self.want = {self.beacon.BASE_PROFILE_NAME}
 
     def _guid(self, stem):
         return json.loads((self.profiles / f"{stem}.json").read_text())["Profiles"][0]["Guid"]
@@ -9501,13 +9393,6 @@ class ProfilesShadowedBySavedCopies(unittest.TestCase):
         # The remedy is the command that lets iTerm2 repair it — a re-render on
         # its own has nowhere to land.
         self.assertIn(self.beacon.REMIGRATE_COMMAND, detail)
-
-    def test_only_the_shadowed_profile_is_named(self):
-        saved = [self._saved(s, s != "beacon-done") for s in self.want]
-        status, detail = self._check(self._prefs(saved))
-        self.assertEqual(status, self.beacon._DOCTOR_BAD)
-        self.assertIn("beacon-done", detail)
-        self.assertNotIn(self.beacon.BASE_PROFILE_NAME, detail)
 
     def test_an_iterm2_that_never_ran_370_is_not_checked(self):
         # There the key is absent from every profile, so its absence carries no
@@ -9574,7 +9459,7 @@ class DevInstallMarker(unittest.TestCase):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf), \
                     mock.patch.object(self.beacon.sys, "stdin", io.StringIO("{}")):
-                self.beacon.cmd_statusline(types.SimpleNamespace())
+                sys.stdout.write("".join(line + "\n" for line in self.beacon._status_lines()))
         self.assertNotIn("dev", buf.getvalue())
 
     def test_an_unreadable_ref_still_says_dev(self):
@@ -9925,7 +9810,7 @@ class AnnouncedCrUrl(BeaconTest):
 
 
 class AnnouncedArtifacts(BeaconTest):
-    """STATUSLINE-03: the artifacts a sibling announces reach the row directly.
+    """STATUS-03: the artifacts a sibling announces reach the row directly.
 
     The row's other sources answer narrower questions — which URL this branch
     points at, what the bound route holds — so a merge, a filed issue, and a
@@ -9976,10 +9861,51 @@ class AnnouncedArtifacts(BeaconTest):
         self.assertEqual(self._refs(), ["#12"])
         self.assertEqual(self._delivered(), [])
 
+    def test_a_filed_issue_keeps_its_announced_title(self):
+        # The row titles it before any forge read lands (STATUS-03 *Titles*).
+        self._observe(self._line("issue.created", uri=self.ISSUE, title="Bug"))
+        self.assertEqual(self.beacon.read_state_json("announced.filed", []), [self.ISSUE])
+        self.assertEqual(self.beacon._read_links()[self.ISSUE]["title"], "Bug")
+
+    def test_an_issue_only_touched_is_not_filed(self):
+        self._touch("#12", self.ISSUE)
+        self.assertIsNone(self.beacon.read_state_json("announced.filed", None))
+
     def test_a_published_release_lands_delivered(self):
         self._observe(self._line("release.created", uri=self.RELEASE, tag="v2.9.2"))
         self.assertEqual(self._refs(), ["v2.9.2"])
         self.assertEqual(self._delivered(), ["v2.9.2"])
+
+    # --- a published release ends the release phase (HOOK-13a) -------------
+
+    def test_a_published_release_leaves_release_mode(self):
+        self.beacon.write_mode("release", "cutting v2.9.2")
+        self._observe(self._line("release.created", uri=self.RELEASE, tag="v2.9.2"))
+        self.assertEqual(self.beacon.read_mode(), (self.beacon.DEV_MODE, ""))
+        self.assertEqual(self._delivered(), ["v2.9.2"])
+
+    def test_a_published_release_leaves_another_mode_alone(self):
+        self.beacon.write_mode("retro", "what went sideways")
+        self._observe(self._line("release.created", uri=self.RELEASE))
+        self.assertEqual(self.beacon.read_mode(), ("retro", "what went sideways"))
+
+    def test_other_artifacts_leave_release_mode_alone(self):
+        self.beacon.write_mode("release")
+        self._observe(self._line("cr.merged", uri=self.CR),
+                      self._line("issue.created", uri=self.ISSUE))
+        self.assertEqual(self.beacon.read_mode()[0], "release")
+
+    def test_a_release_without_a_uri_leaves_release_mode_alone(self):
+        self.beacon.write_mode("release")
+        self._observe(self._line("release.created", tag="v2.9.2"))
+        self.assertEqual(self.beacon.read_mode()[0], "release")
+
+    def test_a_switched_off_release_leaves_release_mode_alone(self):
+        self.beacon.write_mode("release")
+        with mock.patch.object(self.beacon, "_switched_off",
+                               return_value={"anchor.release-created"}):
+            self._observe(self._line("release.created", uri=self.RELEASE))
+        self.assertEqual(self.beacon.read_mode()[0], "release")
 
     def test_a_merge_delivers_a_cr_already_on_the_row(self):
         self._touch("#88", self.CR)
@@ -10083,111 +10009,8 @@ class AnnouncedArtifacts(BeaconTest):
         self.assertEqual(self._entries()[0]["url"], url)
 
 
-class MidTurnBranchRefresh(BeaconTest):
-    """HOOK-08c: a tool call that moved the branch republishes the branch slots
-    without waiting for Stop.
-
-    The gate is what makes it affordable — read-only git is most of what a
-    session runs, and each refresh is three subprocesses."""
-
-    def _post(self, command, tool_name="Bash"):
-        """Run the PostToolUse branch refresh over one tool call, returning the
-        uservar-batch argv the CLI was handed (empty when it was skipped)."""
-        calls = []
-        with mock.patch.object(self.beacon, "_cli",
-                               side_effect=lambda *a: calls.append(a)), \
-             mock.patch.object(self.beacon, "_detect_branch_info",
-                               return_value=("a-branch", "clean", "", "feature")):
-            self.beacon._refresh_branch_chips_if_git(
-                {"tool_name": tool_name, "cwd": "/x",
-                 "tool_input": {"command": command}})
-        return calls
-
-    def _slots(self, calls):
-        return dict(p.split("=", 1) for p in calls[0][1:])
-
-    # --- what moves the chip ------------------------------------------------
-
-    def test_a_push_refreshes_the_slots(self):
-        calls = self._post("git push")
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][0], "uservar-batch")
-        self.assertEqual(self._slots(calls)["beacon_branch_clean"], "a-branch")
-
-    def test_a_commit_and_push_chain_refreshes(self):
-        self.assertEqual(len(self._post("git add -A; git commit -m x; git push")), 1)
-
-    def test_a_checkout_refreshes(self):
-        self.assertEqual(len(self._post("git checkout -b feature/x")), 1)
-
-    def test_a_force_push_with_lease_refreshes(self):
-        self.assertEqual(len(self._post("git push --force-with-lease")), 1)
-
-    def test_a_fetch_refreshes(self):
-        # Someone else's push only reaches the ahead/behind count via a fetch.
-        self.assertEqual(len(self._post("git fetch origin")), 1)
-
-    # --- what does not -----------------------------------------------------
-
-    def test_read_only_git_is_skipped(self):
-        for command in ("git status", "git log --oneline -5",
-                        "git diff HEAD~1", "git show abc123"):
-            self.assertEqual(self._post(command), [], command)
-
-    def test_a_log_flag_naming_branches_is_skipped(self):
-        # `--branches` is not the `branch` subcommand; the word boundary is what
-        # keeps a read-only listing off the refresh path.
-        self.assertEqual(self._post("git log --branches --oneline"), [])
-
-    def test_a_non_git_command_is_skipped(self):
-        self.assertEqual(self._post("ls -la"), [])
-
-    def test_a_forge_cli_merge_is_skipped(self):
-        # A forge-side merge changes the forge, not the local refs the chip
-        # reads — nothing moves until a fetch or pull, which has its own trigger.
-        self.assertEqual(self._post("gh pr merge 88 --squash"), [])
-
-    def test_another_tool_is_skipped(self):
-        self.assertEqual(self._post("git push", tool_name="Edit"), [])
-
-    def test_a_payload_with_no_command_is_skipped(self):
-        with mock.patch.object(self.beacon, "_cli",
-                               side_effect=AssertionError("CLI invoked")):
-            self.beacon._refresh_branch_chips_if_git(
-                {"tool_name": "Bash", "cwd": "/x", "tool_input": None})
-
-    # --- where it resolves from --------------------------------------------
-
-    def test_it_resolves_from_the_session_anchor(self):
-        # HOOK-08b's rule: the chip names the session's project, not a scratch
-        # directory the agent stepped into mid-turn.
-        self.beacon.write_state("anchor.cwd", "/anchored")
-        seen = []
-        with mock.patch.object(self.beacon, "_cli"), \
-             mock.patch.object(self.beacon, "_detect_branch_info",
-                               side_effect=lambda p: seen.append(p) or ("b", "clean", "", "feature")):
-            self.beacon._refresh_branch_chips_if_git(
-                {"tool_name": "Bash", "cwd": "/elsewhere",
-                 "tool_input": {"command": "git push"}})
-        self.assertEqual(seen, [Path("/anchored")])
-
-    # --- the two publishers agree ------------------------------------------
-
-    def test_the_slots_match_what_the_per_turn_publish_emits(self):
-        # One classifier, so a mid-turn refresh cannot paint a branch a state
-        # the end-of-turn publish would then contradict.
-        for identity, state, slot in (("default", "diverged", "beacon_branch_default"),
-                                      ("feature", "clean", "beacon_branch_clean"),
-                                      ("feature", "diverged", "beacon_branch_diverged"),
-                                      ("feature", "untracked", "beacon_branch_untracked")):
-            pairs = dict(p.split("=", 1) for p in
-                         self.beacon._branch_slot_pairs("b", state, identity))
-            self.assertEqual(pairs[slot], "b", (identity, state))
-            self.assertEqual(pairs["beacon_branch_state"], state)
-
-
 class AnnouncedLinkReachesTheRow(BeaconTest):
-    """STATUSLINE-02: an announced CR reaches the status line on the hook that
+    """STATUS-02: an announced CR reaches the status line on the hook that
     read it, not at the end of the turn.
 
     `resolved.url` is what the row renders; its other writer is the per-turn
@@ -10252,6 +10075,79 @@ class AnnouncedLinkReachesTheRow(BeaconTest):
         self._observe(key="issue.created", uri="https://github.com/o/r/issues/12")
         self.assertEqual(self._link(), ("", ""))
         self.assertEqual(self._refs(), ["#12"])
+
+
+class AnnouncedCrUnderAWorkspace(BeaconTest):
+    """PROV-07 tier 0 for a session started from a folder of checkouts.
+
+    Such a session's anchor is in no project, so it has no link of its own: a
+    CR it opened in a checkout below it is the work it is about. Real
+    directories under a fake $HOME, because the rule turns on whether the
+    anchor holds a project marker."""
+
+    URL = "https://gitlab.example.com/g/container/-/merge_requests/55"
+    TITLE = "Build the 11.0 image"
+
+    def setUp(self):
+        super().setUp()
+        self._home = tempfile.TemporaryDirectory()
+        self.addCleanup(self._home.cleanup)
+        home = Path(self._home.name).resolve()
+        patcher = mock.patch.dict(os.environ, {"HOME": str(home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.workspace = home / "src" / "acme"
+        self.checkout = self._project(self.workspace / "container")
+        self.sibling = self._project(self.workspace / "docs")
+        self.outside = self._project(home / "elsewhere")
+
+    @staticmethod
+    def _project(path):
+        (path / ".git").mkdir(parents=True)
+        return path
+
+    def _announce(self, anchor, cwd):
+        self.beacon.write_state("anchor.cwd", str(anchor))
+        line = "codes.bridgeai.anchor/cr.created " + json.dumps(
+            {"uri": self.URL, "title": self.TITLE})
+        with mock.patch.object(self.beacon, "_tack_landed_urls", return_value=set()):
+            self.beacon._read_announcements(
+                {"cwd": str(cwd), "tool_response": {"stdout": line}})
+
+    def _link(self):
+        return (self.beacon.read_state("resolved.url") or "",
+                self.beacon.read_state("resolved.url_label") or "")
+
+    def _refs(self):
+        return [e["ref"] for e in self.beacon.read_state_json("deliverables", [])]
+
+    def test_a_cr_opened_in_a_checkout_below_reaches_the_panel(self):
+        self._announce(self.workspace, self.checkout)
+        self.assertEqual(self._link(), (self.URL, self.TITLE))
+        self.assertEqual(self._refs(), ["!55"])
+
+    def test_the_per_turn_resolve_answers_the_same(self):
+        self._announce(self.workspace, self.checkout)
+        self.assertEqual(self.beacon._announced_cr_url(self.workspace),
+                         (self.URL, self.TITLE))
+
+    def test_from_a_subdirectory_of_the_checkout_too(self):
+        nested = self.checkout / "deploy"
+        nested.mkdir()
+        self._announce(self.workspace, nested)
+        self.assertEqual(self._refs(), ["!55"])
+
+    def test_a_checkout_outside_the_workspace_does_not(self):
+        self._announce(self.workspace, self.outside)
+        self.assertEqual(self._link(), ("", ""))
+        self.assertEqual(self._refs(), [])
+
+    def test_an_anchor_inside_a_project_keeps_the_strict_match(self):
+        # The agent wandered from the anchored checkout into a sibling: that
+        # CR is not what the anchored project's link names.
+        self._announce(self.checkout, self.sibling)
+        self.assertEqual(self._link(), ("", ""))
+        self.assertEqual(self._refs(), [])
 
 
 class AnnouncedTackRoute(BeaconTest):
@@ -10494,19 +10390,6 @@ class InstallFreshness(unittest.TestCase):
             f'{self.beacon._SHELL_SENTINEL}\n',
             encoding="utf-8")
 
-    def _install_profiles(self, root):
-        """Render the real profiles, then rewrite the baked script path — the
-        renderer always bakes PLUGIN_ROOT, which is this install by
-        construction."""
-        ok, msg = self.beacon.install_dynamic_profile()
-        self.assertTrue(ok, msg)
-        old = json.dumps(str(self.this_root / "scripts" / "beacon"))[1:-1]
-        new = json.dumps(str(root / "scripts" / "beacon"))[1:-1]
-        for path in self.profiles.glob("beacon-*.json"):
-            body = path.read_text()
-            self.assertIn(old, body, f"{path.name} does not carry {old}")
-            path.write_text(body.replace(old, new))
-
     def _message(self):
         gone, stale = self.beacon._freshness_drift()
         if not gone and not stale:
@@ -10529,14 +10412,12 @@ class InstallFreshness(unittest.TestCase):
         old = self._make_root("2.11.0")
         self._install_wrapper(old)
         self._install_rc_line(old)
-        self._install_profiles(old)
 
         message = self._message()
         self.assertIn("still there, so these run its older code", message)
         self.assertIn(str(old / "scripts" / "beacon"), message)
         self.assertIn("the `beacon` command on $PATH", message)
         self.assertIn("the .zshrc shell integration", message)
-        self.assertIn("status-bar buttons", message)
         # One `install` writes every surface from one root, so they drift
         # together — the path is named once, not once per surface.
         self.assertEqual(message.count(str(old / "scripts" / "beacon")), 1)
@@ -10656,22 +10537,16 @@ class InstallFreshness(unittest.TestCase):
         reader need not know beacon installs a CLI at all. The breakdown keeps
         the two readers who ask for it: the context and `doctor`."""
         root = self._make_root("2.11.0")
-        self._install_profiles(root)
         self._install_rc_line(root)                           # stale
         self._install_wrapper(self.roots / "2.9.0")           # reaped
         gone, stale = self.beacon._freshness_drift()
         banner = self.beacon._FRESHNESS_BANNER
         self.assertIn("cli is outdated", banner)
         self.assertIn("/beacon:install-beacon", banner)
-        for absent in ("entry point", ".zshrc", "$PATH", "iTerm2",
-                       "beacon-dev", "gone"):
+        for absent in ("entry point", ".zshrc", "$PATH", "iTerm2", "gone"):
             self.assertNotIn(absent, banner)
-        message = self.beacon._freshness_message(gone, stale)
-        for stem in self.beacon._iterm_profile_names():
-            self.assertIn(f"the {stem} status-bar buttons", message)
         summary = self.beacon._freshness_summary(gone, stale)
-        self.assertIn("the .zshrc line and the iTerm2 buttons "
-                      "run an older install", summary)
+        self.assertIn("the .zshrc line runs an older install", summary)
         self.assertIn("the $PATH command reaches a plugin root that is gone",
                       summary)
 
@@ -10680,6 +10555,85 @@ class InstallFreshness(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.beacon.cmd_freshness(types.SimpleNamespace())
         self.assertEqual(out.getvalue(), "")
+
+
+class InactiveLook(BeaconTest):
+    """STATE-16: a pause the idle sweep set is still `pause`, drawn as
+    `inactive` everywhere a mode shows, so it never passes for one the user
+    declared."""
+
+    def test_the_sweeps_pause_draws_inactive_and_the_users_draws_paused(self):
+        spec = self.beacon._mode_spec
+        self.assertEqual(spec("pause")["label"], "paused")
+        swept = spec("pause", self.beacon.PARKED_BY)
+        self.assertEqual((swept["glyph"], swept["label"]), ("💤", "inactive"))
+        self.assertNotEqual(swept["band"], spec("pause")["band"])
+        self.assertTrue(swept["stood_down"], "the look changes, not the behavior")
+        self.assertEqual(spec("release", self.beacon.PARKED_BY), spec("release"))
+
+    def test_the_panel_ribbon_says_inactive_once(self):
+        self.beacon.write_mode("pause", "inactive for >1 hr", by=self.beacon.PARKED_BY)
+        mode = self.beacon._status_panel_mode()
+        self.assertEqual((mode["glyph"], mode["label"], mode["note"]), ("💤", "inactive", "for >1 hr"))
+        self.beacon.write_mode("pause", "back after lunch")
+        mode = self.beacon._status_panel_mode()
+        self.assertEqual((mode["glyph"], mode["label"], mode["note"]), ("⏸", "paused", "back after lunch"))
+
+    def test_the_sessions_view_and_json_carry_it(self):
+        self.beacon.write_mode("pause", "inactive for >30 min", by=self.beacon.PARKED_BY)
+        self.beacon.write_state("anchor.project", "acme/widget")
+        self.beacon.write_state("anchor.cwd", str(self.data_dir))
+        record = self.beacon._resolve_session(self.beacon.session_hash())
+        self.assertEqual((record["mode"]["glyph"], record["mode"]["inactive"]), ("💤", True))
+        self.assertEqual(self.beacon._pick_glyph(record), "💤")
+
+
+class AutoPauseWithNoServe(BeaconTest):
+    """STATE-17: auto-pause parks nothing unless `beacon serve` runs, so a
+    session start and `doctor` both say so when it's on and nothing answers."""
+
+    def _envelope(self, window, answering):
+        with mock.patch.object(self.beacon, "_load_config", return_value={"auto_pause": window} if window else {}), \
+             mock.patch.object(self.beacon, "_freshness_drift", return_value=({}, {})), \
+             mock.patch.object(self.beacon, "_serve_answering", return_value=answering):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.beacon.cmd_freshness(types.SimpleNamespace())
+        return json.loads(out.getvalue()) if out.getvalue() else None
+
+    def test_on_with_nothing_answering_names_the_remedy(self):
+        env = self._envelope("30m", answering=False)
+        self.assertEqual(env["systemMessage"],
+                         "beacon: beacon serve install  # auto-pause is on, but nothing is running it")
+        self.assertIn("auto-pause off", env["hookSpecificOutput"]["additionalContext"])
+
+    def test_off_or_served_says_nothing(self):
+        self.assertIsNone(self._envelope(None, answering=False))
+        self.assertIsNone(self._envelope("off", answering=False))
+        self.assertIsNone(self._envelope("30m", answering=True))
+
+    def test_it_shares_the_envelope_with_install_drift(self):
+        with mock.patch.object(self.beacon, "_load_config", return_value={"auto_pause": "1h"}), \
+             mock.patch.object(self.beacon, "_freshness_drift",
+                               return_value=({Path("/gone/scripts/beacon"): [("the `beacon` command on $PATH", "the $PATH command")]}, {})), \
+             mock.patch.object(self.beacon, "_serve_answering", return_value=False):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.beacon.cmd_freshness(types.SimpleNamespace())
+        banner = json.loads(out.getvalue())["systemMessage"].splitlines()
+        self.assertEqual(banner, [self.beacon._FRESHNESS_BANNER, self.beacon._AUTO_PAUSE_BANNER])
+
+    def test_doctor_reports_whether_anything_runs_it(self):
+        for answering, status in ((False, self.beacon._DOCTOR_WARN), (True, self.beacon._DOCTOR_OK)):
+            with self.subTest(answering=answering), \
+                    mock.patch.object(self.beacon, "_load_config", return_value={"auto_pause": "30m"}), \
+                    mock.patch.object(self.beacon, "_serve_answering", return_value=answering), \
+                    mock.patch.object(self.beacon, "_is_iterm_installed", return_value=False):
+                row = [c for c in self.beacon._doctor_checks() if c["name"] == "auto-pause"]
+                self.assertEqual([c["status"] for c in row], [status])
+        with mock.patch.object(self.beacon, "_load_config", return_value={}), \
+                mock.patch.object(self.beacon, "_is_iterm_installed", return_value=False):
+            self.assertEqual([c for c in self.beacon._doctor_checks() if c["name"] == "auto-pause"], [])
 
 
 class ResetLayoutToStock(unittest.TestCase):
@@ -10741,13 +10695,15 @@ class ResetLayoutToStock(unittest.TestCase):
         # Anything `configure` writes has to be something `reset` can take back
         # out, or a reset leaves the machine holding beacon's own settings and
         # reports a clean baseline it does not have.
-        recommended = {s["key"] for s in self.iterm.RECOMMENDED_LAYOUT}
+        # A keymap row adds one entry to the user's own GlobalKeyMap, which reset
+        # deliberately leaves alone; taking back just beacon's entry is not built yet.
+        recommended = {s["key"] for s in self.iterm.RECOMMENDED_LAYOUT if s["type"] != "keymap"}
         self.assertTrue(recommended.issubset(set(self._keys())),
                         recommended - set(self._keys()))
 
     def test_only_keys_with_a_value_are_cleared(self):
         calls = []
-        set_keys = {"TabViewType", "StatusBarHeight"}
+        set_keys = {"TabViewType", "HTMLTabTitles"}
         with mock.patch("subprocess.run",
                         side_effect=self._fake_run(calls, False, set_keys)), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -10883,7 +10839,8 @@ class IdleSweep(BeaconTest):
             (a, self.beacon.session_hash(), self.beacon._PANE.tty))
         self._session()
         self.beacon.idle_sweep()
-        self.assertIn((("set-profile", "beacon-pause"), self.HASH, self.tty), seen)
+        # A park the sweep made leads the tab with the inactive look's glyph, not the user's ⏸ (STATE-16).
+        self.assertIn((("uservar", "beacon_title_prefix", "💤 "), self.HASH, self.tty), seen)
         self.assertIn((("set-name", self.GUID, self.beacon.TITLE_FORMAT),
                        self.HASH, self.tty), seen)
         self.assertTrue((self.beacon.CACHE_DIR / f"engaged-{self.GUID}").exists())

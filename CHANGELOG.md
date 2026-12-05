@@ -2,6 +2,158 @@
 
 ## Unreleased
 
+beacon 3.0 moves what it shows about a session out of iTerm2 and into Claude
+Code and the browser, so it no longer asks you to run iTerm2. The status
+panel, the modes, the sessions view, the tab stack, and `beacon pick` work the
+same in Ghostty, WezTerm, VS Code's terminal, or any terminal Claude Code runs
+in. What still needs iTerm2 is its tabs and windows: the tab's color, label,
+and mode glyph, raising a session's window, ⌘K, the tab strip's layout, and
+the opt-in badge. Nothing inside the pane is iTerm2's any more.
+
+### beacon's lines move above the prompt, and the status bar and status line go (breaking)
+
+beacon 3.0 draws one panel in Claude Code's band above the prompt, in every
+session and any terminal, with nothing to turn on. It shows the session's
+project, its branch (colored by how it sits against its upstream, marked
+ahead or behind, and a link to its page when it has one), its task, and the
+lines the status line used to carry: what shipped, and the open change
+requests and issues. Two buttons at the end of the top row, `code .` and
+`web →`, open the session's directory in your editor and the project page. It shows this session only.
+
+What it replaces:
+
+- **The iTerm2 status bar is gone.** The beacon profiles no longer lay one
+  out, the shell no longer publishes its project and branch chips, and a plain
+  shell pane keeps its tab and window title. The buttons' commands moved from
+  `statusbar.buttons.<name>.cmd` to `buttons.<name>.cmd`, and their labels
+  went with the bar.
+- **Claude Code's status line row is retired.** `beacon install` removes a
+  `statusLine` that runs `beacon statusline` from `~/.claude/settings.json`,
+  and `beacon doctor` points one out. If your settings are synced from
+  elsewhere, remove it there too, or the row repeats the panel's lines.
+- **`beacon config status-panel` and `/beacon on|off` are gone**, since
+  there is nothing left to switch between.
+
+Run `/beacon:install-beacon` in a Claude Code session once after updating.
+
+### Modes show in the panel, and leave your pane alone (breaking)
+
+A declared mode now shows in the status panel in any terminal, not by
+repainting the pane in iTerm2. `pause`, `release`, and `done` set the whole
+panel on the mode's own hue, its glyph and name under the project, beside your
+note. The mode's name also joins
+the labels at the right of Claude Code's footer, so it still shows with the
+panel collapsed. `retro` has no bar: its glyph leads the panel's top row and
+its note takes the first line, as before. The bar's text meets WCAG AA on
+every hue.
+
+- **Panes keep your background in every mode.** The purple pause pane, the
+  navy release pane, the dark done pane, and their watermarks are gone. The
+  tab still leads with the mode's glyph.
+- **The iTerm2 profile is now named `beacon`**, and it's the only one beacon
+  writes. `beacon install` removes `beacon-dev` and the per-mode profiles,
+  and an open pane moves to `beacon` at its next update, with nothing for you
+  to do. A setting or script that named `beacon-dev` needs the new name.
+- **Dashboard mode cards take the bar's hue**, without a watermark.
+
+### Every session shows, however beacon was loaded
+
+beacon now keeps its state in one place, `~/.local/state/beacon` (or under
+`$XDG_STATE_HOME`), whichever way a session loaded it. Through 2.x a session
+running the installed plugin and one loading beacon from a local checkout kept
+their state in two separate directories, and the dashboard, `beacon wip`, and
+the tab stack showed only one set, so sessions went missing without a word. The
+first 3.0 run copies what 2.x left in both into the new place; `beacon doctor`
+names a 2.x install still running beside it.
+
+### The tab stack: every session's status panel, on top
+
+The dashboard's pop-out is now the tab stack: the small always-on-top window
+holds every session the dashboard shows, in the same order, each drawn the way
+Claude Code draws its status panel above the prompt: a mode's hue under the
+whole tile, the project, branch, and task with `code .` and `web →`, and
+the change requests and issues underneath. It no longer starts with only the
+waiting sessions and grows as others show activity. Each tile adds the
+session's activity dot, its age, and `go` to raise its window, and each
+button says what it does the moment you hover it. Click a tile's top row to see
+its latest turn, with links shown as their labels and clickable. A paused or
+finished session folds to one dimmed line, so it recedes behind the ones still
+working.
+
+### ⌘K opens a list of every session
+
+`beacon pick` fills the terminal with every session, two lines each: the
+project, branch, and task, then what it's waiting on or what it last said.
+Type to narrow the list by project, branch, task, or note, move with the
+arrow keys, and press Enter to raise that session's window. Option-W and
+Option-C open its project page and its directory, Tab flips the order to
+newest first, and Esc puts the terminal back as it was. It reads beacon's
+state directly, so it works without `beacon serve`.
+
+In iTerm2, ⌘K at a zsh prompt opens it: `beacon layout` adds an app-wide key
+binding that turns ⌘K into a sequence the shell integration binds, in place of
+⌘K's Clear Buffer (still in the Edit menu). In another terminal, or for a key of
+your own, `beacon config pick-key` binds one in zsh, and a new shell picks it up.
+
+Inside a Claude Code session, `/beacon` opens the list in a pane beside the
+transcript (above the prompt when Claude Code isn't fullscreen). Type to narrow
+it, and Enter raises the first match; Down or Tab moves onto the rows. `beacon focus <hash>` raises
+one session by its hash, as a click on a dashboard row does.
+
+### One list in the dashboard, by status or by recency
+
+The dashboard and its tab stack show one list with no section headings. By
+default it's in status order: the sessions waiting on you, then working, then
+idle, with paused and finished sessions below a rule on a darker ground. The
+sort switch in the top line shows which order is in force; click `recency` for
+newest first whatever the state, and your browser remembers the choice. A session waiting
+on you is never tucked behind another in a project's stack. The sessions are
+no longer grouped under their tack route's group, though each card still names
+its route.
+
+### Auto-pause looks different from your own pause
+
+A session auto-pause parked now reads as *inactive*: 💤 on its tab, a slate-gray
+bar saying how long it's been idle, and `inactive` in Claude Code's footer. A
+pause you set keeps ⏸, the purple bar, and `paused`, so a glance tells a session
+you set aside from one that was left. Both resume the same way.
+
+### Auto-pause says when nothing is running it
+
+Auto-pause parks idle sessions from `beacon serve`, since an idle session runs
+nothing of its own. With auto-pause on and `serve` stopped, nothing was parked
+and nothing said why. Now a new session shows `beacon: beacon serve install`
+when that happens, and `beacon doctor` has an auto-pause row saying whether
+anything is running it.
+
+### A dependency and a stack read apart
+
+A CR that waits on another is led by `↳`, and a CR stacked on another hangs
+off it like a branch (`├`, `│`, `└`), so the two relations read apart at a
+glance.
+
+### Release mode automatically clears
+
+A session left `release` mode only when someone ran `beacon resume`, so a
+finished release kept its 🚀, its ribbon, and `releasing` in the footer.
+beacon now leaves the mode once anchor announces the published release. The
+release's link stays on the status lines, struck through as `released 🚀`.
+
+### An issue you file shows its title
+
+Issues on the status lines show only their number, since several share one
+line. An issue the session files with `/anchor:issue` is different: it gets a
+line of its own with its title, as soon as anchor announces it. Issues the
+session only picked up still share the bare line.
+
+### Status line colors meet WCAG AA
+
+Every color beacon draws on the terminal now reaches a 4.5:1 contrast against
+Dracula's background. Change requests are bold white rather than cyan, which
+now means only an in-step branch; issues are regular white rather than dimmed
+cyan; work waiting on something else is a lighter gray; and the mode's note is
+a lighter purple. The palette page lists each change.
+
 ### Turn off what beacon does with a sibling's announcement
 
 `git config --global beacon.subscribe.anchor false` stops beacon acting on
@@ -26,8 +178,21 @@ already matches. Covers `pane-title-bar`, `tab.font-size`,
 
 ### Fixed
 
+`/clear` clears the status panel's task, mode, and deliverables, and closes
+the session switcher. The panel used to keep the old conversation's until its
+next read, up to 15 seconds later.
+
 A C1 control character in an announced title or URL no longer reaches the
 status line, where a terminal can read one as the start of an escape sequence.
+
+A ref from another project is named with its project (`anchor#201`) even when
+it is the only project on the row. Bare, it read as an issue in the session's
+own project.
+
+A session started from a parent path of your checkouts, rather than from
+inside one, shows the CR it opens in one of them. It used to keep the panel's
+link and row empty, because the CR's repository wasn't the path the session
+started in.
 
 ## 2.22.0
 

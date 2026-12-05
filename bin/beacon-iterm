@@ -348,6 +348,16 @@ def _tab_height(font_size: int, padding: int = DEFAULT_TAB_VERTICAL_PADDING) -> 
     return round(2 * (below_center + _TAB_LABEL_MARGIN + padding))
 
 
+# FOCUS-09: ⌘K, as iTerm2 writes a key binding's name itself
+# (`<char>-<modifiers>-<keycode>-0x1`: `k`, Command, kVK_ANSI_K), and what it
+# sends: ESC and the CSI-u form of ⌘K (107 is `k`, 9 is Command + 1), a
+# sequence nothing else sends and the shell integration binds to the picker.
+PICK_KEY_ENTRY = "0x6b-0x100000-0x28-0x1"
+PICK_KEY_SEQUENCE = "[107;9u"
+# KEY_ACTION_ESCAPE_SEQUENCE in iTerm2's iTermKeyBindingAction.
+_SEND_ESCAPE_SEQUENCE = 10
+
+
 # The app-wide iTerm2 prefs beacon's tab-color signal is *tuned for*
 # but cannot set: all are global keys in com.googlecode.iterm2, none are
 # per-profile, so a beacon dynamic profile can't carry them (confirmed against a
@@ -445,16 +455,6 @@ RECOMMENDED_LAYOUT = (
      "why": "the tooltip repeats the project and task the label already shows, "
             "and pops over the neighbouring tabs being scanned",
      "where": "Advanced → Tabs"},
-    {"key": "StatusBarPosition", "want": "0", "type": "int",
-     "label": "Status bar at the top",
-     "why": "reads as a header for the pane; the bottom is where Claude Code "
-            "renders beacon's own status line, and the two stack there",
-     "where": "Appearance → General"},
-    {"key": "StatusBarHeight", "want": "32", "type": "float",
-     "label": "Status-bar height",
-     "why": "the strip pairs each action button with the data it acts on "
-            "(STATUS-BAR-02); at iTerm2's 21pt the two halves crowd each other",
-     "where": "Advanced → General"},
     {"key": "HTMLTabTitles", "want": "1", "type": "bool",
      "label": "HTML tab titles (on)",
      "why": "renders the <b> project accent in the two-line tab label",
@@ -473,6 +473,16 @@ RECOMMENDED_LAYOUT = (
      "why": "it repeats the selected tab's two-line label in a one-line strip, "
             "which clips the project off the top (TITLE-05)",
      "where": "Advanced → Windows"},
+    # FOCUS-09: an app-wide key binding, not a profile's, so it applies in every
+    # profile without replacing a profile's own map. A Command chord never
+    # reaches the shell, so ⌘K is turned into a sequence the shell can bind.
+    {"key": "GlobalKeyMap", "type": "keymap", "entry": PICK_KEY_ENTRY,
+     "want": f"send ESC {PICK_KEY_SEQUENCE}",
+     "label": "⌘K opens the session picker",
+     "why": "sends the sequence the shell integration binds to `beacon pick`, "
+            "since a Command chord never reaches the shell; it takes the place "
+            "of ⌘K's Clear Buffer, which stays in the Edit menu",
+     "where": "Keys → Key Bindings"},
 )
 
 
@@ -582,7 +592,7 @@ def _aligned(spec, current) -> bool:
 def _layout_drift(style: str = DEFAULT_TAB_STYLE, font_size: int = DEFAULT_TAB_FONT_SIZE,
                   padding: int = DEFAULT_TAB_VERTICAL_PADDING, pane_title_bar: bool = False):
     return [s for s in _recommended_layout(style, font_size, padding, pane_title_bar)
-            if not _aligned(s, _read_default(s["key"]))]
+            if not _aligned(s, _current(s))]
 
 
 def _is_iterm_running() -> bool:
@@ -617,7 +627,76 @@ def _prompt_tty(question: str, default_yes: bool):
     return default_yes if not resp else resp in ("y", "yes")
 
 
-def _defaults_write_args(spec) -> list[str]:
+def _read_key_binding(entry: str) -> str | None:
+    """One `GlobalKeyMap` binding, in the form a keymap row's `want` takes, or
+    None when the key is unbound. `defaults read` prints the dictionary in the
+    old ASCII plist form, so the domain is exported as XML and parsed."""
+    import plistlib
+    import subprocess
+
+    try:
+        r = subprocess.run(["defaults", "export", "com.googlecode.iterm2", "-"],
+                           capture_output=True, timeout=5)
+        binding = (plistlib.loads(r.stdout).get("GlobalKeyMap") or {}).get(entry) if r.returncode == 0 else None
+    except Exception:
+        return None
+    if not isinstance(binding, dict):
+        return None
+    if binding.get("Action") == _SEND_ESCAPE_SEQUENCE:
+        return f"send ESC {binding.get('Text', '')}"
+    return f"action {binding.get('Action')}"
+
+
+def _current(spec) -> str | None:
+    """A recommended setting's current value, in the form its `want` takes."""
+    if spec["type"] == "keymap":
+        return _read_key_binding(spec["entry"])
+    return _read_default(spec["key"])
+
+
+ITERM_DEFAULT_GLOBAL_KEY_MAP = "/Applications/iTerm.app/Contents/Resources/DefaultGlobalKeyMap.plist"
+
+
+def _global_key_map_seed() -> dict:
+    """iTerm2's stock global bindings when the user's prefs hold no
+    `GlobalKeyMap`, else nothing. iTerm2 reads the bundled defaults only while the
+    key is unset, so a `-dict-add` onto an unset key would leave ⌘K as the only
+    global binding and drop the stock scrolling and tab keys."""
+    import plistlib
+    import subprocess
+
+    try:
+        r = subprocess.run(["defaults", "export", "com.googlecode.iterm2", "-"],
+                           capture_output=True, timeout=5)
+        if r.returncode == 0 and "GlobalKeyMap" in plistlib.loads(r.stdout):
+            return {}
+        with open(ITERM_DEFAULT_GLOBAL_KEY_MAP, "rb") as f:
+            return plistlib.loads(f.read())
+    except Exception:
+        return {}
+
+
+def _plist_fragment(value) -> str:
+    import plistlib
+
+    xml = plistlib.dumps(value, fmt=plistlib.FMT_XML).decode()
+    return xml[xml.index("<plist version=\"1.0\">") + len("<plist version=\"1.0\">"):xml.rindex("</plist>")].strip()
+
+
+def _defaults_write_args(spec, seed: dict | None = None) -> list[str]:
+    if spec["type"] == "keymap":
+        # One entry added to the dictionary, so the user's other bindings stay,
+        # after iTerm2's stock ones when the dictionary doesn't exist yet (`seed`).
+        # The value as iTerm2 writes a binding it was given in Settings.
+        text = spec["want"].removeprefix("send ESC ")
+        stock = [arg for entry, binding in (seed or {}).items() if entry != spec["entry"]
+                 for arg in (entry, _plist_fragment(binding))]
+        return ["-dict-add", *stock, spec["entry"],
+                f"<dict><key>Action</key><integer>{_SEND_ESCAPE_SEQUENCE}</integer>"
+                "<key>Apply Mode</key><integer>0</integer>"
+                "<key>Escaping</key><integer>2</integer>"
+                f"<key>Text</key><string>{text}</string>"
+                "<key>Version</key><integer>2</integer></dict>"]
     if spec["type"] == "bool":
         return ["-bool", "true" if spec["want"] == "1" else "false"]
     return [f"-{spec['type']}", spec["want"]]  # -int / -float, typed per the plist
@@ -642,8 +721,9 @@ def _apply_layout(specs, relaunch: bool = True) -> None:
     import subprocess
 
     for s in specs:
+        seed = _global_key_map_seed() if s["type"] == "keymap" else None
         r = subprocess.run(["defaults", "write", "com.googlecode.iterm2",
-                            s["key"], *_defaults_write_args(s)],
+                            s["key"], *_defaults_write_args(s, seed)],
                            capture_output=True, text=True, timeout=10)
         ok = "wrote" if r.returncode == 0 else f"FAILED: {r.stderr.strip()}"
         print(f"  {ok}: {s['key']} = {s['want']}")
@@ -680,7 +760,7 @@ def _configure_audit(style: str = DEFAULT_TAB_STYLE, font_size: int = DEFAULT_TA
           "— app-wide prefs:\n")
     drift = []
     for s in layout:
-        cur = _read_default(s["key"])
+        cur = _current(s)
         ok = _aligned(s, cur)
         mark = aligned if ok else differs
         shown = cur if cur is not None else "unset"
@@ -1000,21 +1080,13 @@ RESET_FAMILIES = (
               "ColoredSelectedTabOutlineStrength",
               "ColoredUnselectedTabTextProminence",
               "DarkModeInactiveTabDarkness")},
-    {"surface": "Status bar",
-     "why": "the strip beacon fills with the project chip and the two action "
-            "buttons (STATUS-BAR-02)",
-     "keys": ("StatusBarPosition", "StatusBarHeight",
-              "SeparateStatusBarsPerPane", "AlwaysUseStatusBarComposer")},
-    {"surface": "Pane background",
-     "why": "where a declared mode's watermark is drawn (RENDER-05); clearing "
-            "the approval list means iTerm2 asks about each watermark again, "
-            "which is what a first install does",
-     "keys": ("PerPaneBackgroundImage", "AlwaysAllowBackgroundImage",
-              "DimInactiveSplitPanes", "DimBackgroundWindows", "DimOnlyText",
+    {"surface": "Panes",
+     "why": "the per-pane title bars and dimming the layout sets (CLI-18c)",
+     "keys": ("DimInactiveSplitPanes", "DimBackgroundWindows", "DimOnlyText",
               "SplitPaneDimmingAmount", "ShowPaneTitles",
               "ShowPaneTitlesEvenIfOnlyOnePane")},
     {"surface": "Escape-sequence permissions",
-     "why": "beacon swaps a pane into a mode profile by OSC, which these can "
+     "why": "beacon swaps a pane into its profile by OSC, which these can "
             "refuse (CLI-14)",
      "keys": ("PreventEscapeSequenceFromChangingProfile",
               "PreventEscapeSequenceFromClearingHistory")},
@@ -1062,7 +1134,7 @@ def _reset_audit() -> None:
 
 def _one_line(value: str) -> str:
     """A plist value flattened for a one-line audit row. `defaults read` prints
-    an array over many lines, and `AlwaysAllowBackgroundImage` is a long one."""
+    an array over many lines."""
     flat = " ".join(value.split())
     if not flat:
         return "(empty)"
