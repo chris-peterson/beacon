@@ -1536,7 +1536,7 @@ The list shall be **deduplicated by URL**, and a re-touch shall move the entry t
 | Kind | URL | Renders |
 |:---|:---|:---|
 | `cr` | `/pull/<n>`, `/-/merge_requests/<n>` | `#`/`!`, full weight, leads the open lines, carries a title |
-| `issue` | `/issues/<n>`, `/-/work_items/<n>` | `#`, dimmed, trails the CRs, untitled |
+| `issue` | `/issues/<n>`, `/-/work_items/<n>` | `#`, dimmed, trails the CRs, untitled unless this session filed it (*Titles*) |
 | `epic` | `/-/epics/<n>` | `&`, with the issues |
 | `milestone` | `/-/milestones/<n>` | `%`, with the issues |
 | `release` | `/releases/tag/<v>`, `/-/tags/<v>` | always delivered |

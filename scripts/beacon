@@ -1405,7 +1405,7 @@ ANNOUNCED_DELIVERING_KEYS = ("cr.merged",)
 # The announced keys whose artifact the row titles though its kind stays bare
 # (STATUS-03 *Titles*): an issue this session filed is its own act, not context
 # it picked up, so it earns the width a title takes.
-ANNOUNCED_TITLED_KEYS = ("issue.created",)
+ANNOUNCED_FILING_KEYS = ("issue.created",)
 
 # The announced keys that end the phase a mode declares (HOOK-13a): the exit
 # HOOK-13's skill subscription enters from. A published release is the release
@@ -1762,7 +1762,7 @@ def _record_announced_artifact(key: str, body: dict) -> None:
             delivered = []
         if url not in delivered:
             write_state("announced.delivered", json.dumps(delivered + [url]))
-    if key in ANNOUNCED_TITLED_KEYS:
+    if key in ANNOUNCED_FILING_KEYS:
         filed = read_state_json("announced.filed", [])
         if not isinstance(filed, list):
             filed = []
@@ -7543,8 +7543,9 @@ def _statusline_kind_lines(entries: list[dict], links: dict, sgr: str, blocked_s
     line, and each dependency tree follows, one entry per line, indented under
     what it waits on or is stacked on. An indented entry waits on something
     still open on the row, so it takes `blocked_sgr`, and what is left in `sgr`
-    is exactly what can move now. An entry in `titled` (canonical URLs) carries
-    its title, and so takes a line of its own ahead of the shared one."""
+    is exactly what can move now. A loose entry in `titled` (canonical URLs)
+    carries its title on a line of its own ahead of the shared one; one in a
+    dependency tree carries it on its tree line."""
     by_url = {e["url"]: e for e in entries}
     canonical = {_canonical_item_url(u): u for u in by_url}
 

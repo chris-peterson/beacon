@@ -48,7 +48,7 @@ Under the head row, one line per kind of thing, and a kind with nothing in it ta
 | mode note | for `retro`, which has no ribbon: why the session is in it, led by its glyph |
 | delivered | what merged, closed, or released during this session, struck through, in green |
 | open CRs | each with its title and the issues it closes |
-| open issues | the ones no open CR on the row closes yet |
+| open issues | the ones no open CR on the row closes yet; one this session filed with `/anchor:issue` leads on a line of its own, with its title |
 
 ![A paused session: the purple ribbon reading "paused · waiting on design review before the toggle lands" with "type to resume" at its right, then the delivered line with a struck-through !30 merged and v3.1.0 released, then the open CR !32 dark mode toggle.](images/statusline-paused.png)
 
