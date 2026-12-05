@@ -1684,7 +1684,7 @@ def _publish_announced_link() -> None:
 
     Resolved against the session's anchor, not the announcing tool's cwd: a CR
     announced in an unrelated checkout must not take over this session's link,
-    and `_is_contained_in` is what decides."""
+    and `_announced_root_speaks_for` is what decides."""
     anchored = read_state("anchor.cwd")
     if not anchored:
         return
@@ -1779,7 +1779,7 @@ def _announced_cr_url(cwd: Path) -> tuple[str, str]:
     if not uri or not root:
         return "", ""
     try:
-        if not _is_contained_in(root, cwd):
+        if not _announced_root_speaks_for(root, cwd):
             return "", ""
     except OSError:
         return "", ""
@@ -1790,7 +1790,7 @@ def _announced_cr_url(cwd: Path) -> tuple[str, str]:
     return uri, label
 
 
-def _is_contained_in(root: str, cwd: Path) -> bool:
+def _announced_root_speaks_for(root: str, cwd: Path) -> bool:
     """Whether a CR announced from `root` speaks for a session resolving at `cwd`.
 
     The same project, or any checkout below a directory that is itself in no
