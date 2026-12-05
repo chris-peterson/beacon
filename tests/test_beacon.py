@@ -6957,6 +6957,18 @@ class StatusLineLinks(BeaconTest):
         self._touch(_gl_issue("lib", 201))
         self.assertEqual(self._lines(), ["lib#201"])
 
+    def test_an_ssh_remote_with_a_port_matches_its_web_urls(self):
+        with mock.patch.object(self.beacon, "_project_root_at", return_value=Path("/w")), \
+                mock.patch.object(self.beacon, "_origin_url_at",
+                                  return_value="ssh://git@gitlab.example.com:2222/g/p.git"):
+            home = self.beacon._project_full_at(Path("/w"))
+        self.assertEqual(home, self.beacon._project_id_from_url("https://gitlab.example.com/g/p/-/issues/1"))
+
+    def test_a_checkout_with_no_remote_names_a_forge_ref(self):
+        self.beacon.write_state("resolved.project_id", "local:/work/ai-tools")
+        self._touch(_gl_issue("lib", 201))
+        self.assertEqual(self._lines(), ["lib#201"])
+
     def test_a_row_wholly_in_the_sessions_project_reads_bare(self):
         self.beacon.write_state("resolved.project_id",
                                 self.beacon._project_id_from_url(_gl_issue("site", 1)))

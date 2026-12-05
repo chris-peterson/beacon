@@ -305,9 +305,6 @@ export const register: Register = on => {
     // A mode with no band of its own (retro) keeps its glyph ahead of the project, so the gutter starts past it.
     const headGlyph = mode?.glyph && !mode.band ? mode.glyph : null
     const gutter = (headGlyph ? cells(headGlyph) + 2 : 0) + column
-    // The slab's top and bottom edges are whole rows of its background, not half-block glyphs (▄ ▀): a terminal draws a glyph a few
-    // pixels narrower than it fills a background cell, so glyph edges leave the ground showing at the slab's corners.
-
     // The ahead/behind glyphs first, in the branch's color; linked only when it has an upstream to open.
     // It never shrinks: squeezed, a branch wraps mid-name onto a second row. The task beside it truncates instead.
     const branchOf = (p: string) => {
@@ -368,6 +365,8 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column" paddingRight={5} marginTop={1}>
+        {/* The slab's top and bottom edges are whole rows of its background, not half-block glyphs (▄ ▀): a terminal draws a glyph a few
+            pixels narrower than it fills a background cell, so glyph edges leave the ground showing at the slab's corners. */}
         <Box flexDirection="column" backgroundColor={band} paddingX={band ? 1 : 0} paddingY={band ? 1 : 0}>
           <Box flexDirection="row" justifyContent="space-between" gap={2}>
             <Box flexDirection="row" gap={2} flexShrink={1}>

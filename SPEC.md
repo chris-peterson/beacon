@@ -1574,7 +1574,7 @@ toolbox!159 doc generator
 site!20 base refactor
   ├ !21 api layer
   │ └ !23 ui polish
-  └ !22 cli flags
+  └ site!22 cli flags
 ```
 
 Top to bottom is merge order, so what can move now leads. **What waits on open work is gray** (the item's own weight, gray in place of white), so the white refs are exactly the ones that can merge now; weight still separates a CR from an issue, so the blocked state takes a hue rather than a weight. The two relations answer different questions, so each takes its own glyph family, gray like what it leads: a dependency is declared on the forge and says *merge that first*, while a stack is a fact of the branches and says *this is built on that*, so it merges as the base does and is retargeted when the base merges. A stacked CR hangs off its base in box-drawing, as a branch would: `└` on the last stack off a base, `├` while another stack off the same base follows it, with `│` holding that column on the lines between. Its stack joins the row with it (*Expansion*). Drawn directly under its base it drops its project, since a stack is one repo's branches and the line above just named it; placed under anything else, it keeps it. A dependency is led by the arrow `↳`, an ordering rather than a joint (`↳` rather than `⤷`, since common terminal faces carry it). A CR that is both stacked and waiting is led as a stack, the structural relation. Stack and dependency edges share one layout, so the rules below apply to both.
@@ -1777,7 +1777,7 @@ state/<session-hash>.tty                # HOOK-15: the pane's terminal device, f
 state/<session-hash>.resolved           # last-rendered snapshot {project,task,mode,activity,planning,color_state,title_prefix,profile}
 state/<session-hash>.resolved.url       # STATUS-02: PROV-07's URL (its location tiers when the answer shipped pre-session), persisted so the row never re-resolves
 state/<session-hash>.resolved.url_label # STATUS-02: its display label (the link text)
-state/<session-hash>.resolved.project_id # STATUS-03: the anchored project's forge identity (`gh:acme/widgets`), which a ref outside it is qualified against
+state/<session-hash>.resolved.project_id # STATUS-03: the anchored project's forge identity (`gh:acme/widgets`), or `local:<dir>` for a checkout with no forge remote, which a ref outside it is qualified against
 state/<session-hash>.deliverables       # STATUS-03: [{ref,url,project}] this session has touched
 state/<session-hash>.deliverables.dropped  # CMD-24: URLs the user took off the row, so acquisition doesn't re-add them
 state/<session-hash>.deliverables.links    # STATUS-03: per-URL forge record {title,state,landed_at,closes,waits_on,stacked_on,expand,fetched_at,error}

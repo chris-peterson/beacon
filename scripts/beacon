@@ -6038,6 +6038,10 @@ def _project_full_at(cwd: Path) -> str:
         path = url.split("://", 1)[1]
         if "@" in path:
             path = path.split("@", 1)[1]
+        # An ssh port (`gitlab.example.com:2222/g/p`) isn't in the project's web
+        # URLs, which `_project_id_from_url` reads, so the two ids would never match.
+        host, sep, rest = path.partition("/")
+        path = host.rsplit(":", 1)[0] + sep + rest
     elif ":" in url:
         host_path = url.split("@", 1)[1] if "@" in url else url
         host, _, p = host_path.partition(":")
@@ -6089,7 +6093,9 @@ def _publish_links(cwd: Path) -> None:
     # by the renderer and holds project/task/status.
     write_state("resolved.url", url)
     write_state("resolved.url_label", label)
-    write_state("resolved.project_id", project_id)
+    # A checkout with no forge remote still has a project of its own, so a ref
+    # from any forge project is named rather than read as this one's (STATUS-03).
+    write_state("resolved.project_id", project_id or f"local:{cwd}")
     # The route first, then what its issues link to, the resolved URL last:
     # recording the work in hand last keeps it furthest from the
     # DELIVERABLES_MAX eviction edge.

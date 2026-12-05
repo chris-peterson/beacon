@@ -32,8 +32,8 @@ Run `/beacon:install-beacon` in a Claude Code session once after updating.
 
 A declared mode now shows in the status panel in any terminal, not by
 repainting the pane in iTerm2. `pause`, `release`, and `done` set the whole
-panel on the mode's own hue, opening with its glyph, its name, and your note.
-The mode's name also joins
+panel on the mode's own hue, its glyph and name under the project, beside your
+note. The mode's name also joins
 the labels at the right of Claude Code's footer, so it still shows with the
 panel collapsed. `retro` has no bar: its glyph leads the panel's top row and
 its note takes the first line, as before. The bar's text meets WCAG AA on
@@ -114,6 +114,12 @@ nothing of its own. With auto-pause on and `serve` stopped, nothing was parked
 and nothing said why. Now a new session shows `beacon: beacon serve install`
 when that happens, and `beacon doctor` has an auto-pause row saying whether
 anything is running it.
+
+### A dependency and a stack read apart
+
+A CR that waits on another is led by `↳`, and a CR stacked on another hangs
+off it like a branch (`├`, `│`, `└`), so the two relations read apart at a
+glance.
 
 ### Status line colors meet WCAG AA
 
