@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.0.0
 
 beacon 3.0 moves what it shows about a session out of iTerm2 and into Claude
 Code and the browser, so it no longer asks you to run iTerm2. The status
