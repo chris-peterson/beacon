@@ -616,6 +616,20 @@ class RetroMode(BeaconTest):
         self.assertEqual(self.beacon.read_mode()[0], "retro",
                          "retro is a deliberate mode — it persists until cleared")
 
+    def test_pause_survives_a_background_wake_up(self):
+        # STATE-04: a finished background task waking the agent is not the
+        # user returning, so the pause holds until a human prompt.
+        self.beacon.write_mode("pause", "lunch")
+        for prompt in ("<task-notification>done</task-notification>",
+                       "<system-reminder>note</system-reminder>"):
+            with self.subTest(prompt=prompt):
+                with mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"prompt": prompt}))):
+                    self.beacon.cmd_hook(mock.Mock(event="UserPromptSubmit"))
+                self.assertEqual(self.beacon.read_mode(), ("pause", "lunch"))
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"prompt": "back"}))):
+            self.beacon.cmd_hook(mock.Mock(event="UserPromptSubmit"))
+        self.assertEqual(self.beacon.read_mode()[0], "dev")
+
 
 class DoneMode(BeaconTest):
     """STATE-09: done is the terminal "session complete, ready to hand off" mode,

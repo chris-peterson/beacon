@@ -9492,7 +9492,8 @@ def cmd_hook(args):
         # turn stand and the agent's next Stop overwrite it, rather than
         # surfacing the raw tag as the latest turn. The status flip below still
         # runs: the session is resuming work.
-        if not SYNTHETIC_PROMPT_RE.match(prompt_text):
+        synthetic = bool(SYNTHETIC_PROMPT_RE.match(prompt_text))
+        if not synthetic:
             if not read_state("latest_turn"):
                 write_state("first_prompt", _prompt_digest(prompt_text))
             _write_latest_turn("human", prompt_text)
@@ -9501,10 +9502,13 @@ def cmd_hook(args):
             # like SessionStart non-resume and drop stale signals before the
             # prompt lands.
             _wipe_session_for_fresh_start()
-        elif read_mode()[0] in AUTO_RESUME_MODES:
+        elif not synthetic and read_mode()[0] in AUTO_RESUME_MODES:
             # STATE-04 auto-resume: a returning prompt leaves `pause`,
             # dropping the note with the mode. The other modes are deliberate
-            # declarations that persist until explicitly left.
+            # declarations that persist until explicitly left. A background
+            # task waking the agent is not the user returning: a session paused
+            # with a shell or agent still running would otherwise lose its
+            # pause the moment that work finished.
             write_mode(DEV_MODE)
         # After the auto-resume above, which would otherwise drop a mode this
         # same prompt just declared.

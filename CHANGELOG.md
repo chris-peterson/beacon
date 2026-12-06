@@ -194,6 +194,10 @@ inside one, shows the CR it opens in one of them. It used to keep the panel's
 link and row empty, because the CR's repository wasn't the path the session
 started in.
 
+A pause holds until you come back. Background work finishing after you
+paused (a shell, an agent, a monitor) used to wake the agent and end the
+pause, dropping the session back to idle before you returned.
+
 ## 2.22.0
 
 ### The selected tab stands out in a Minimal strip
