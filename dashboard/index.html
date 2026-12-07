@@ -17,7 +17,7 @@
 
     Design POV — a signal-tower console. Visual noise is proportional to how
     much a session needs you: one list, in status order by default (waiting on
-    you, working, idle, then parked and finished below a rule, FOCUS-06), where a
+    you, working, idle, then parked and finished below a rule, WIP-10), where a
     waiting card glows and a parked one drops to a darker ground. The sort
     switch flips the order to recency. A session's /color (agent_color) is
     honored as a first-class identity pill, mirroring Claude Code's own session
@@ -147,7 +147,7 @@
     .freshness .stale { color: var(--working); }
     @keyframes blink { 50% { opacity: 0.3; } }
 
-    /* The sort (FOCUS-06): both orders on show, the one in force lit, so the
+    /* The sort (WIP-10): both orders on show, the one in force lit, so the
        control says how the list is sorted rather than what a click would do. */
     .order-switch {
       display: inline-flex; align-items: center; gap: 0.15rem;
@@ -744,7 +744,7 @@
     const liveStacks = new Map();
     const stoodStacks = new Map();
 
-    // FOCUS-06: `status` (computed: waiting, working, idle, then parked and
+    // WIP-10: `status` (computed: waiting, working, idle, then parked and
     // finished) or `recency` (newest first). The choice is this browser's, so it
     // lives in localStorage, which a private window may refuse.
     const ORDER_KEY = "beacon.sessions.order";
@@ -828,7 +828,7 @@
     // STATE-15: a mode that declares the session at a halt (paused, done).
     function stoodDown(s) { return !!(s.mode && s.mode.stood_down); }
 
-    // FOCUS-06's status rank, as `beacon pick` computes it.
+    // WIP-10's status rank.
     function statusRank(s) {
       if (stoodDown(s)) return 3;
       if (blockedOnUser(s)) return 0;
@@ -1386,7 +1386,7 @@
     const byRank = (a, b) =>
       (Number(needsYou(b)) - Number(needsYou(a))) || (ageOf(a) - ageOf(b));
 
-    // FOCUS-06: the one order every list of sessions takes, status or recency.
+    // WIP-10: the list's order, status or recency.
     const byOrder = (a, b) => order === "recency"
       ? ageOf(a) - ageOf(b)
       : (statusRank(a) - statusRank(b)) || (ageOf(a) - ageOf(b));

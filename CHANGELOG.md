@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### The session picker and ⌘K are gone, and ⌘K clears again
+
+`beacon pick`, ⌘K at a zsh prompt, `beacon config pick-key`, and the `/beacon`
+switcher pane in Claude Code are removed. Find and raise a session from the
+dashboard (`beacon serve`), `beacon wip` / `beacon watch`, or
+`beacon focus <hash>`.
+
+3.0.0's `beacon layout` bound ⌘K in iTerm2 to send an escape sequence for the
+picker. Nothing binds that sequence any more, so ⌘K typed it into the pane
+instead of clearing the buffer. Run `/beacon:install-beacon` after updating:
+its layout step finds the binding and removes it (with an iTerm2 restart, or at
+the next quit if you'd rather), and ⌘K is Clear Buffer again. A ⌘K you bound
+to something else yourself is left alone. A `pick_key` left in
+`~/.config/beacon/config.json` is ignored.
+
+If you tried a 3.0 preview, `~/.claude/keybindings.json` may still bind
+`cmd+k` and `ctrl+x s` to `command:beacon`; delete those entries, since
+`/beacon` no longer exists.
+
+### Retired iTerm2 profiles are named as they go
+
+`beacon install` now names the retired iTerm2 profiles it removes (the 2.x
+`beacon-dev`, `beacon-pause`, `beacon-release`, and `beacon-done`), so a
+profile disappearing from iTerm2's picker comes with an explanation. A profile
+it can't remove is recorded for `beacon doctor` instead of passing silently.
+
 ## 3.0.0
 
 beacon 3.0 moves what it shows about a session out of iTerm2 and into Claude

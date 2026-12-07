@@ -1033,46 +1033,6 @@ class ConfigCommand(BeaconTest):
             with self.subTest(bad=bad), self.assertRaises(SystemExit):
                 self._run(*bad)
 
-    def test_pick_key_is_set_turned_off_reset_and_reaches_the_shell(self):
-        """FOCUS-09: the key the zsh snippet binds to `beacon pick` comes from
-        `shell-init`, ^G until the config says otherwise."""
-        def shell_key():
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                self.beacon.cmd_shell_init(None)
-            return re.search(r"^_BEACON_PICK_KEY=(.*)$", buf.getvalue(), re.M).group(1)
-
-        self.assertEqual(shell_key(), "''", "⌘K needs no setting; the extra key is the user's to add")
-        self._run("pick-key", "^[p")
-        self.assertEqual(self._saved()["pick_key"], "^[p")
-        self.assertEqual(shell_key(), "'^[p'")
-        self.assertIn("pick-key", self._run().split())
-        self._run("pick-key", "off")
-        self.assertNotIn("pick_key", self._saved())
-        self.assertEqual(shell_key(), "''")
-        for bad in (("pick-key", "^G x"), ("pick-key", "a", "b")):
-            with self.subTest(bad=bad), self.assertRaises(SystemExit):
-                self._run(*bad)
-        self.offered.assert_not_called()
-
-    def test_a_malformed_pick_key_is_logged_and_binds_nothing(self):
-        for raw in (True, 7, "has space"):
-            with self.subTest(raw=raw), \
-                    mock.patch.object(self.beacon, "_load_config", return_value={"pick_key": raw}), \
-                    mock.patch.object(self.beacon, "log_error") as logged:
-                self.assertIsNone(self.beacon._pick_key())
-                self.assertEqual(logged.call_args.args[0], "config.pick_key")
-        self.assertIn("config.pick_key", self.beacon._DOCTOR_ADVICE)
-
-    def test_the_shell_binds_what_the_iterm2_binding_sends_and_the_extra_key(self):
-        """FOCUS-09: ⌘K never reaches the shell, so iTerm2's app-wide binding
-        sends a sequence the shell binds; the two have to name the same one."""
-        shell = (REPO_ROOT / "shell" / "beacon.zsh").read_text(encoding="utf-8")
-        iterm = _load_beacon_iterm()
-        self.assertIn(f"bindkey $'\\e{iterm.PICK_KEY_SEQUENCE}' _beacon_pick", shell)
-        self.assertIn('bindkey "$_BEACON_PICK_KEY" _beacon_pick', shell)
-        self.assertIn('pick < /dev/tty > /dev/tty', shell)
-
     def test_a_malformed_pane_title_bar_is_logged_and_reads_as_off(self):
         for raw in ("on", 1, "true"):
             with self.subTest(raw=raw), \
@@ -1572,6 +1532,8 @@ class ModeProfileDerivation(unittest.TestCase):
         self.assertTrue(ok, msg)
         self.assertEqual(sorted(p.name for p in profiles_dir.glob("beacon*.json")),
                          ["beacon.json"])
+        self.assertIn("removed retired beacon-dev.json, beacon-done.json, "
+                      "beacon-pause.json, beacon-release.json", msg)
         base = json.loads((profiles_dir / "beacon.json").read_text())["Profiles"][0]
         self.assertEqual(base["Name"], "beacon")
         self.assertNotIn("Background Color", base, "base inherits its background")
@@ -2698,95 +2660,6 @@ class TheStatusPanelDrawsThisSession(BeaconTest):
             head = self.beacon._status_panel_head()
         self.assertEqual(head["branch"], "fix-widget")
         self.assertIsNone(head["branch_url"])
-
-
-class PickOrdersAndFilters(BeaconTest):
-    """FOCUS-06..08: `beacon pick` lists every session in status order (waiting
-    on you, working, idle, then parked and finished), narrows as you type, and
-    hands the band the same list as JSON."""
-
-    SESSIONS = [
-        {"hash": "aaaaaaaa", "project": "here", "activity": "idle", "color_state": "idle", "age_seconds": 1},
-        {"hash": "bbbbbbbb", "project": "fresh", "activity": "working", "color_state": "working",
-         "age_seconds": 5, "branch": "fix-widget"},
-        {"hash": "cccccccc", "project": "long-wait", "activity": "blocked", "color_state": "blocked",
-         "age_seconds": 900, "kind": "permission", "task": "grade ADR-005"},
-        {"hash": "dddddddd", "project": "short-wait", "activity": "blocked", "color_state": "blocked",
-         "age_seconds": 30, "kind": "question"},
-        {"hash": "eeeeeeee", "project": "parked", "activity": "idle", "color_state": "idle", "age_seconds": 2,
-         "mode": {"name": "pause", "note": "waiting for VPN"}},
-        {"hash": "ffffffff", "project": "flagged", "activity": "idle", "color_state": "blocked",
-         "age_seconds": 60, "pending_attention": True},
-    ]
-
-    def order(self, order="status"):
-        return [s["hash"] for s in self.beacon._session_order(self.SESSIONS, order)]
-
-    def test_status_puts_the_waiting_first_and_the_parked_last(self):
-        self.assertEqual(self.order(), ["dddddddd", "ffffffff", "cccccccc", "bbbbbbbb", "aaaaaaaa", "eeeeeeee"])
-
-    def test_recency_is_newest_first_whatever_the_state(self):
-        self.assertEqual(self.order("recency"),
-                         ["aaaaaaaa", "eeeeeeee", "bbbbbbbb", "dddddddd", "ffffffff", "cccccccc"])
-
-    def test_every_word_typed_has_to_match(self):
-        match = self.beacon._pick_matches
-        self.assertTrue(match(self.SESSIONS[2], "ADR long"))
-        self.assertTrue(match(self.SESSIONS[1], "WIDGET"))
-        self.assertTrue(match(self.SESSIONS[4], "vpn"))
-        self.assertFalse(match(self.SESSIONS[2], "adr widget"))
-        self.assertTrue(match(self.SESSIONS[0], "  "))
-
-    def test_the_second_line_says_what_it_waits_on_then_the_turn(self):
-        detail = self.beacon._pick_detail
-        s = dict(self.SESSIONS[2], latest_turn={"text": "Grade the ADR"})
-        self.assertEqual(detail(s), "waiting on your permission · Grade the ADR")
-        self.assertEqual(detail(self.SESSIONS[4]), "pause · waiting for VPN")
-        self.assertEqual(detail({"activity": "error", "stop_error": "rate_limit"}), "stopped on rate limit")
-        self.assertEqual(detail(self.SESSIONS[0]), "")
-
-    def test_an_age_is_rounded_for_a_glance(self):
-        age = self.beacon._glance_age
-        self.assertEqual([age(5), age(720), age(3 * 3600), age(86400), age(3 * 86400)],
-                         ["<1 min", "~12 min", "~3 hr", "~1 day", "~3 days"])
-        # The tab stack's pipAge rounds, so 1h36m reads ~2 hr in both.
-        self.assertEqual([age(5760), age(3580)], ["~2 hr", "~1 hr"])
-
-    def test_a_label_leads_with_the_tabs_glyph(self):
-        label = self.beacon._pick_label
-        self.assertEqual(label({"project": "p", "kind": "question", "mode": {"name": "release"},
-                                "color_state": "blocked"}), "❓ p (needs you)")
-        self.assertEqual(label({"project": "p", "mode": {"name": "release"}, "color_state": "idle"}),
-                         "🚀 p (idle)")
-        self.assertEqual(label({"project": "p", "activity": "background", "color_state": "idle"}), "⏳ p (idle)")
-
-    def test_json_lists_the_others_for_the_band_in_status_order(self):
-        buf = io.StringIO()
-        with mock.patch.object(self.beacon, "collect_sessions", return_value={"sessions": self.SESSIONS}), \
-             mock.patch.object(self.beacon, "session_hash", return_value="aaaaaaaa"), \
-             contextlib.redirect_stdout(buf):
-            self.beacon.cmd_pick(types.SimpleNamespace(json=True))
-        listed = json.loads(buf.getvalue())
-        self.assertEqual([s["hash"] for s in listed],
-                         ["dddddddd", "ffffffff", "cccccccc", "bbbbbbbb", "eeeeeeee"])
-        self.assertEqual(listed[2]["label"], "🔒 long-wait: grade ADR-005 (needs you)")
-
-    def test_the_scan_skips_the_routes_but_reads_the_branch(self):
-        with mock.patch.object(self.beacon, "collect_sessions", return_value={"sessions": []}) as scan:
-            self.beacon._pick_sessions()
-        self.assertEqual(scan.call_args.kwargs, {"full": False, "branch": True})
-
-    def test_without_a_terminal_it_points_at_wip(self):
-        with mock.patch.object(sys.stdin, "isatty", return_value=False), \
-             self.assertRaises(SystemExit) as cm:
-            self.beacon.cmd_pick(types.SimpleNamespace(json=False))
-        self.assertIn("beacon wip", str(cm.exception))
-
-    def test_a_cut_line_ends_in_an_ellipsis_at_its_display_width(self):
-        clip = self.beacon._clip
-        self.assertEqual(clip("abcdef", 4), "abc…")
-        self.assertEqual(clip("🚀🚀🚀", 5), "🚀🚀…")
-        self.assertEqual(clip("abc", 3), "abc")
 
 
 class ProfileBindsNoKeys(unittest.TestCase):
@@ -8359,8 +8232,8 @@ class ConfigureLayoutAudit(unittest.TestCase):
             if list(cmd[:2]) == ["defaults", "export"]:
                 # A keymap row reads the domain as XML (`_read_key_binding`).
                 keymap = {}
-                if values.get("GlobalKeyMap"):
-                    keymap[self.iterm.PICK_KEY_ENTRY] = {
+                if (values.get("GlobalKeyMap") or "").startswith("send ESC "):
+                    keymap[self.iterm.RETIRED_PICK_KEY_ENTRY] = {
                         "Action": 10, "Text": values["GlobalKeyMap"].removeprefix("send ESC ")}
                 return subprocess.CompletedProcess(cmd, 0, stdout=plistlib.dumps({"GlobalKeyMap": keymap}), stderr=b"")
             key = cmd[-1]
@@ -8390,38 +8263,48 @@ class ConfigureLayoutAudit(unittest.TestCase):
         self.assertIn("HTMLTabTitles", out)
         self.assertIn("1 of", out)
 
-    def test_cmd_k_is_bound_to_send_the_pick_sequence(self):
-        """FOCUS-09: one GlobalKeyMap entry, added beside the user's own, sending
-        ESC and the CSI-u form of ⌘K."""
-        row = next(s for s in self.iterm.RECOMMENDED_LAYOUT if s["type"] == "keymap")
-        self.assertEqual(row["entry"], "0x6b-0x100000-0x28-0x1")
-        args = self.iterm._defaults_write_args(row)
-        self.assertEqual(args[:2], ["-dict-add", row["entry"]])
-        self.assertIn("<integer>10</integer>", args[2])
-        self.assertIn("<string>[107;9u</string>", args[2])
+    def test_the_retired_cmd_k_binding_reads_as_drift(self):
+        """3.0.0 bound ⌘K to the picker 3.0.1 removed; where that binding is
+        still in place the audit flags it, and an unbound ⌘K is aligned."""
         drifted = self._aligned()
-        drifted["GlobalKeyMap"] = None
+        drifted["GlobalKeyMap"] = self.iterm.RETIRED_PICK_KEY_BINDING
         code, out = self._run(drifted)
         self.assertEqual(code, 1)
         self.assertIn("GlobalKeyMap", out)
+        code, _ = self._run(self._aligned())
+        self.assertEqual(code, 0)
 
-    def test_cmd_k_on_an_unset_key_map_keeps_iterms_stock_bindings(self):
-        """iTerm2 reads its bundled global bindings only while `GlobalKeyMap` is
-        unset, so the first write carries them ahead of ⌘K."""
+    def test_a_cmd_k_the_user_bound_is_theirs(self):
         row = next(s for s in self.iterm.RECOMMENDED_LAYOUT if s["type"] == "keymap")
-        stock = {"0xf729-0x100000": {"Action": 5, "Text": ""}}
-        args = self.iterm._defaults_write_args(row, stock)
-        self.assertEqual(args[:2], ["-dict-add", "0xf729-0x100000"])
-        self.assertIn("<integer>5</integer>", args[2])
-        self.assertEqual(args[3], row["entry"])
-        self.assertEqual(self.iterm._defaults_write_args(row, {})[:2], ["-dict-add", row["entry"]])
-        unset = subprocess.CompletedProcess([], 0, stdout=plistlib.dumps({"HideTab": False}), stderr=b"")
-        with mock.patch("subprocess.run", return_value=unset), \
-                mock.patch("builtins.open", mock.mock_open(read_data=plistlib.dumps(stock))):
-            self.assertEqual(self.iterm._global_key_map_seed(), stock)
-        held = subprocess.CompletedProcess([], 0, stdout=plistlib.dumps({"GlobalKeyMap": {}}), stderr=b"")
-        with mock.patch("subprocess.run", return_value=held):
-            self.assertEqual(self.iterm._global_key_map_seed(), {})
+        self.assertTrue(self.iterm._aligned(row, "send ESC [99;9u"))
+        self.assertTrue(self.iterm._aligned(row, "action 12"))
+        self.assertFalse(self.iterm._aligned(row, self.iterm.RETIRED_PICK_KEY_BINDING))
+
+    def test_removing_cmd_k_writes_back_the_users_other_bindings(self):
+        """`defaults` can't remove one dictionary entry, so the dictionary is
+        written back whole, less beacon's."""
+        row = next(s for s in self.iterm.RECOMMENDED_LAYOUT if s["type"] == "keymap")
+        keymap = {"0xf729-0x100000": {"Action": 5, "Text": ""},
+                  row["entry"]: {"Action": 10, "Text": "[107;9u"}}
+        args = self.iterm._defaults_write_args(row, keymap)
+        self.assertEqual(len(args), 1)
+        self.assertIn("<key>0xf729-0x100000</key>", args[0])
+        self.assertNotIn(row["entry"], args[0])
+
+    def test_a_forced_write_leaves_a_key_map_without_the_binding_alone(self):
+        """`--keys` skips the drift check, so the write itself declines a key map
+        holding no beacon ⌘K: writing it back would replace iTerm2's stock
+        bindings, or a ⌘K of the user's own."""
+        row = next(s for s in self.iterm.RECOMMENDED_LAYOUT if s["type"] == "keymap")
+        calls = []
+
+        def fake_run(cmd, *a, **k):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout=plistlib.dumps({"HideTab": False}), stderr=b"")
+        with mock.patch("subprocess.run", side_effect=fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.iterm._apply_layout([row], relaunch=False)
+        self.assertFalse([c for c in calls if c[:2] == ["defaults", "write"]])
 
     def test_tab_bar_stays_visible_at_one_tab(self):
         # A single-pane window is where most sessions live, and iTerm2 hides the
@@ -10599,7 +10482,6 @@ class InactiveLook(BeaconTest):
         self.beacon.write_state("anchor.cwd", str(self.data_dir))
         record = self.beacon._resolve_session(self.beacon.session_hash())
         self.assertEqual((record["mode"]["glyph"], record["mode"]["inactive"]), ("💤", True))
-        self.assertEqual(self.beacon._pick_glyph(record), "💤")
 
 
 class AutoPauseWithNoServe(BeaconTest):
@@ -10709,8 +10591,8 @@ class ResetLayoutToStock(unittest.TestCase):
         # Anything `configure` writes has to be something `reset` can take back
         # out, or a reset leaves the machine holding beacon's own settings and
         # reports a clean baseline it does not have.
-        # A keymap row adds one entry to the user's own GlobalKeyMap, which reset
-        # deliberately leaves alone; taking back just beacon's entry is not built yet.
+        # The keymap row only removes beacon's own entry from the user's
+        # GlobalKeyMap, which reset deliberately leaves alone.
         recommended = {s["key"] for s in self.iterm.RECOMMENDED_LAYOUT if s["type"] != "keymap"}
         self.assertTrue(recommended.issubset(set(self._keys())),
                         recommended - set(self._keys()))

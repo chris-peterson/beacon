@@ -1,11 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-/** STATUS-07: `/beacon switch` opens the session switcher in a pane. */
-export const COMMAND = 'beacon'
-/** FOCUS-08: the switcher's pane, docked beside the transcript in fullscreen, else above the prompt. */
-export const PICK_PANE = 'beacon-pick'
-// COLOR_PALETTE in scripts/beacon, for the band's list of sessions. The panel takes the palette directly, as the badge and sessions view do.
-const HUE: Record<string, string> = { idle: '#8b8fa0', working: '#ffb86c', blocked: '#ff5555' }
 // The branch's color by its sync state (#20): the default branch recedes, a feature branch reads by how it sits against its upstream.
 const BRANCH_HUE: Record<string, string> = { default: '#8d98c4', clean: '#8be9fd', diverged: '#f1fa8c', untracked: '#ffb86c' }
 // THEME-03's action hues: one for the project page, one for the editor.
@@ -81,21 +75,6 @@ type Segment = Run | { href: string; label: string; runs: Run[] }
 let head: Head | null = null
 let statusLines: Segment[][] = []
 let lastError = ''
-// FOCUS-08: the other sessions `/beacon switch` lists (`beacon pick --json`), or null while its pane is closed.
-type Pick = {
-  hash: string
-  label: string
-  color_state: string | null
-  glyph: string
-  project: string | null
-  branch: string | null
-  task: string | null
-  note: string | null
-  detail: string
-  age: string
-}
-let picker: Pick[] | null = null
-let query = ''
 let collapsed = false
 
 // An SGR, or an OSC 8 opening (a URL) or closing (empty) a link.
@@ -221,63 +200,21 @@ function setCollapsed($: EngineInterface, value: boolean): void {
   if (!collapsed) void refresh($)
 }
 
-// FOCUS-06's filter, as `_pick_matches` reads it: every word typed appears in the project, branch, task, or mode note, case aside.
-export function matches(s: Pick, typed: string): boolean {
-  const hay = [s.project, s.branch, s.task, s.note].filter(Boolean).join(' ').toLowerCase()
-  return typed.toLowerCase().split(/\s+/).filter(Boolean).every(word => hay.includes(word))
-}
-
-// FOCUS-08: the other sessions in `beacon pick`'s order, in a pane that takes the keyboard. It reads them only when asked, so the band stays this session's otherwise.
-// An empty string: the pane is the answer, and a line in the transcript would only repeat it.
-async function openPicker($: EngineInterface): Promise<string> {
-  const r = await beacon($, ['pick', '--json'], { timeoutMs: 20_000 })
-  if (r.exitCode !== 0) return `beacon: ${(r.stderr || r.stdout).trim()}`
-  const sessions = JSON.parse(r.stdout) as Pick[]
-  if (sessions.length === 0) return 'beacon: no other beacon session to switch to.'
-  picker = sessions
-  query = ''
-  const opened = await $.ui.open({ id: PICK_PANE, title: 'beacon', focus: true, closeOnEscape: true, columns: 72 })
-  if (!opened.isPlaced) return `beacon: ${opened.reason}`
-  $.ui.invalidate('ui.render')
-  return ''
-}
-
-async function closePicker($: EngineInterface): Promise<void> {
-  picker = null
-  query = ''
-  await $.ui.close({ id: PICK_PANE })
-}
-
-async function pick($: EngineInterface, hash: string): Promise<void> {
-  await closePicker($)
-  const r = await beacon($, ['focus', hash], { timeoutMs: 10_000 })
-  if (r.exitCode !== 0) $.ui.toast(`beacon: ${(r.stderr || r.stdout).trim()}`, { timeoutMs: 4000 })
-}
-
 export const register: Register = on => {
   head = null
   statusLines = []
   collapsed = false
 
   on('session.start', async ($, e, next) => {
-    await $.command.register({
-      name: COMMAND,
-      description: 'Switch to another beacon session',
-      argumentHint: 'switch',
-      immediate: true,
-    })
     const r = await next(e)
     void refresh($)
     $.clock.every(POLL_MS, () => void refresh($))
     return r
   })
-  // A `/clear` starts no session for the module, so the panel reads afresh once the engine has moved on to the new one, and the list of other sessions goes with the old.
+  // A `/clear` starts no session for the module, so the panel reads afresh once the engine has moved on to the new one.
   on('session.end', async ($, e, next) => {
     const r = await next(e)
-    if (e.reason === 'clear') {
-      if (picker) await closePicker($)
-      void refresh($)
-    }
+    if (e.reason === 'clear') void refresh($)
     return r
   })
   on('turn.start', async ($, e, next) => {
@@ -290,54 +227,6 @@ export const register: Register = on => {
     void refresh($)
     return r
   })
-  on('command.run', { command: COMMAND }, async ($, e) => {
-    const text = ['', 'switch'].includes(e.args.trim().toLowerCase())
-      ? await openPicker($).catch((err: unknown) => `beacon: ${String(err)}`)
-      : 'usage: /beacon [switch]'
-    return text ? { text, isTextDisplayOnly: true } : {}
-  })
-  // Esc, ctrl+x x, or the pane's close mark: the list is read afresh at the next open.
-  on('ui.close', { id: PICK_PANE }, async ($, e, next) => {
-    picker = null
-    query = ''
-    return next(e)
-  })
-
-  // FOCUS-08: the switcher, as `beacon pick` draws it: the filter on top, then each session's two lines.
-  // The filter holds the keyboard from the open, so typing narrows at once and Enter raises the first match; Down or Tab moves onto the rows.
-  on('ui.render', { component: 'Pane', requestId: PICK_PANE }, ($, e, next) => {
-    if (!picker) return next(e)
-    const { Box, Text, Button, Input } = $.ui.resolve(e)
-    const shown = picker.filter(s => matches(s, query))
-    const raiseFirst = (typed: string) => {
-      const first = picker?.find(s => matches(s, typed))
-      if (first) void pick($, first.hash)
-    }
-    return (
-      <Box flexDirection="column">
-        <Input key="pk-filter" autoFocus placeholder="type to filter" value={query} submitLabel="raise"
-          onInput={v => { query = v; $.ui.invalidate('ui.render') }} onSubmit={raiseFirst} />
-        <Box flexDirection="column" marginTop={1}>
-          {shown.length === 0 ? [<Text key="pk-none" dimColor>no session matches</Text>] : shown.map(s => (
-            <Box key={`pk-${s.hash}`} flexDirection="column">
-              <Box flexDirection="row" justifyContent="space-between" gap={1}>
-                <Button key={`pk-${s.hash}`} plain label={s.label} onPress={() => void pick($, s.hash)}>
-                  <Text color={HUE[s.color_state ?? 'idle'] ?? HUE.idle}>● </Text>
-                  <Text bold>{[s.glyph, s.project ?? '?'].filter(Boolean).join(' ')}</Text>
-                  {s.branch ? <Text color={BRANCH_HUE.clean}>{`  ${s.branch}`}</Text> : ''}
-                  {s.task ? <Text>{`  ${s.task}`}</Text> : ''}
-                </Button>
-                <Box flexShrink={0}><Text dimColor>{s.age}</Text></Box>
-              </Box>
-              {s.detail ? [<Box key="detail" paddingLeft={2}><Text dimColor wrap="truncate-end">{s.detail}</Text></Box>] : []}
-            </Box>
-          ))}
-        </Box>
-        <Box marginTop={1}><Text dimColor>↵ raise   ↓ / tab move   esc close</Text></Box>
-      </Box>
-    )
-  })
-
   // The declared mode beside Claude Code's own (`memory paused`), so it reads with the band collapsed.
   on('ui.render', { component: 'SessionMode' }, ($, e, next) => {
     const label = head?.mode?.label

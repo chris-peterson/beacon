@@ -171,9 +171,9 @@ commands:
       arg: KEYS
 - name: config
   usages:
-  - summary: 'show or change the user config: tab.style, tab.look, tab.indent, tab.font-size, tab.vertical-padding, pane-title-bar, iterm-notifications, pick-key, auto-pause, origins'
+  - summary: 'show or change the user config: tab.style, tab.look, tab.indent, tab.font-size, tab.vertical-padding, pane-title-bar, iterm-notifications, auto-pause, origins'
     args:
-    - name: tab|tab.style|tab.look|tab.indent|tab.indent.1|tab.indent.2|tab.font-size|tab.vertical-padding|pane-title-bar|iterm-notifications|pick-key|auto-pause|origins
+    - name: tab|tab.style|tab.look|tab.indent|tab.indent.1|tab.indent.2|tab.font-size|tab.vertical-padding|pane-title-bar|iterm-notifications|auto-pause|origins
       choices:
       - tab
       - tab.style
@@ -185,7 +185,6 @@ commands:
       - tab.vertical-padding
       - pane-title-bar
       - iterm-notifications
-      - pick-key
       - auto-pause
       - origins
       optional: true
@@ -258,11 +257,6 @@ commands:
   - summary: raise the iTerm2 window holding a session, by its per-pane hash
     args:
     - name: hash
-- name: pick
-  usages:
-  - summary: choose a session from a filterable list and raise it (Enter raises, Option-W / Option-C open its project page / directory)
-    flags:
-    - name: --json
 - name: drop
   usages:
   - summary: remove one deliverable from this session's status-line row

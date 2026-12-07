@@ -348,12 +348,13 @@ def _tab_height(font_size: int, padding: int = DEFAULT_TAB_VERTICAL_PADDING) -> 
     return round(2 * (below_center + _TAB_LABEL_MARGIN + padding))
 
 
-# FOCUS-09: ⌘K, as iTerm2 writes a key binding's name itself
-# (`<char>-<modifiers>-<keycode>-0x1`: `k`, Command, kVK_ANSI_K), and what it
-# sends: ESC and the CSI-u form of ⌘K (107 is `k`, 9 is Command + 1), a
-# sequence nothing else sends and the shell integration binds to the picker.
-PICK_KEY_ENTRY = "0x6b-0x100000-0x28-0x1"
-PICK_KEY_SEQUENCE = "[107;9u"
+# The ⌘K binding 3.0.0's layout wrote for the retired session picker, as
+# iTerm2 names a key binding itself (`<char>-<modifiers>-<keycode>-0x1`: `k`,
+# Command, kVK_ANSI_K), and what it sent: ESC and the CSI-u form of ⌘K. Nothing
+# binds that sequence any more, so where it is still in place ⌘K types it into
+# the pane instead of clearing the buffer.
+RETIRED_PICK_KEY_ENTRY = "0x6b-0x100000-0x28-0x1"
+RETIRED_PICK_KEY_BINDING = "send ESC [107;9u"
 # KEY_ACTION_ESCAPE_SEQUENCE in iTerm2's iTermKeyBindingAction.
 _SEND_ESCAPE_SEQUENCE = 10
 
@@ -473,15 +474,14 @@ RECOMMENDED_LAYOUT = (
      "why": "it repeats the selected tab's two-line label in a one-line strip, "
             "which clips the project off the top (TITLE-05)",
      "where": "Advanced → Windows"},
-    # FOCUS-09: an app-wide key binding, not a profile's, so it applies in every
-    # profile without replacing a profile's own map. A Command chord never
-    # reaches the shell, so ⌘K is turned into a sequence the shell can bind.
-    {"key": "GlobalKeyMap", "type": "keymap", "entry": PICK_KEY_ENTRY,
-     "want": f"send ESC {PICK_KEY_SEQUENCE}",
-     "label": "⌘K opens the session picker",
-     "why": "sends the sequence the shell integration binds to `beacon pick`, "
-            "since a Command chord never reaches the shell; it takes the place "
-            "of ⌘K's Clear Buffer, which stays in the Edit menu",
+    # Takes back the binding above wherever 3.0.0 wrote it. A ⌘K the user bound
+    # to anything else is theirs, so only beacon's own binding reads as drift.
+    {"key": "GlobalKeyMap", "type": "keymap", "entry": RETIRED_PICK_KEY_ENTRY,
+     "retire": RETIRED_PICK_KEY_BINDING, "want": "unbound",
+     "label": "⌘K clears the buffer",
+     "why": "beacon 3.0.0 bound ⌘K to a session picker that is gone, so ⌘K "
+            "types an escape sequence into the pane; removing the binding hands "
+            "⌘K back to the Edit menu's Clear Buffer",
      "where": "Keys → Key Bindings"},
 )
 
@@ -586,6 +586,8 @@ def _aligned(spec, current) -> bool:
     `initial` setting is only a starting value, so any value the user set counts."""
     if spec.get("initial"):
         return current is not None
+    if spec.get("retire"):
+        return current != spec["retire"]
     return current == spec["want"]
 
 
@@ -628,18 +630,9 @@ def _prompt_tty(question: str, default_yes: bool):
 
 
 def _read_key_binding(entry: str) -> str | None:
-    """One `GlobalKeyMap` binding, in the form a keymap row's `want` takes, or
-    None when the key is unbound. `defaults read` prints the dictionary in the
-    old ASCII plist form, so the domain is exported as XML and parsed."""
-    import plistlib
-    import subprocess
-
-    try:
-        r = subprocess.run(["defaults", "export", "com.googlecode.iterm2", "-"],
-                           capture_output=True, timeout=5)
-        binding = (plistlib.loads(r.stdout).get("GlobalKeyMap") or {}).get(entry) if r.returncode == 0 else None
-    except Exception:
-        return None
+    """One `GlobalKeyMap` binding, in the form a keymap row's `retire` takes,
+    or None when the key is unbound."""
+    binding = (_global_key_map() or {}).get(entry)
     if not isinstance(binding, dict):
         return None
     if binding.get("Action") == _SEND_ESCAPE_SEQUENCE:
@@ -654,26 +647,20 @@ def _current(spec) -> str | None:
     return _read_default(spec["key"])
 
 
-ITERM_DEFAULT_GLOBAL_KEY_MAP = "/Applications/iTerm.app/Contents/Resources/DefaultGlobalKeyMap.plist"
-
-
-def _global_key_map_seed() -> dict:
-    """iTerm2's stock global bindings when the user's prefs hold no
-    `GlobalKeyMap`, else nothing. iTerm2 reads the bundled defaults only while the
-    key is unset, so a `-dict-add` onto an unset key would leave ⌘K as the only
-    global binding and drop the stock scrolling and tab keys."""
+def _global_key_map() -> dict | None:
+    """The user's `GlobalKeyMap`, or None when it is unset or unreadable.
+    `defaults read` prints the dictionary in the old ASCII plist form, so the
+    domain is exported as XML and parsed."""
     import plistlib
     import subprocess
 
     try:
         r = subprocess.run(["defaults", "export", "com.googlecode.iterm2", "-"],
                            capture_output=True, timeout=5)
-        if r.returncode == 0 and "GlobalKeyMap" in plistlib.loads(r.stdout):
-            return {}
-        with open(ITERM_DEFAULT_GLOBAL_KEY_MAP, "rb") as f:
-            return plistlib.loads(f.read())
+        keymap = plistlib.loads(r.stdout).get("GlobalKeyMap") if r.returncode == 0 else None
     except Exception:
-        return {}
+        return None
+    return keymap if isinstance(keymap, dict) else None
 
 
 def _plist_fragment(value) -> str:
@@ -683,20 +670,13 @@ def _plist_fragment(value) -> str:
     return xml[xml.index("<plist version=\"1.0\">") + len("<plist version=\"1.0\">"):xml.rindex("</plist>")].strip()
 
 
-def _defaults_write_args(spec, seed: dict | None = None) -> list[str]:
+def _defaults_write_args(spec, keymap: dict | None = None) -> list[str]:
     if spec["type"] == "keymap":
-        # One entry added to the dictionary, so the user's other bindings stay,
-        # after iTerm2's stock ones when the dictionary doesn't exist yet (`seed`).
-        # The value as iTerm2 writes a binding it was given in Settings.
-        text = spec["want"].removeprefix("send ESC ")
-        stock = [arg for entry, binding in (seed or {}).items() if entry != spec["entry"]
-                 for arg in (entry, _plist_fragment(binding))]
-        return ["-dict-add", *stock, spec["entry"],
-                f"<dict><key>Action</key><integer>{_SEND_ESCAPE_SEQUENCE}</integer>"
-                "<key>Apply Mode</key><integer>0</integer>"
-                "<key>Escaping</key><integer>2</integer>"
-                f"<key>Text</key><string>{text}</string>"
-                "<key>Version</key><integer>2</integer></dict>"]
+        # `defaults` can add a dictionary entry but not remove one, so the whole
+        # dictionary is written back without it, keeping the user's other bindings.
+        kept = {entry: binding for entry, binding in (keymap or {}).items()
+                if entry != spec["entry"]}
+        return [_plist_fragment(kept)]
     if spec["type"] == "bool":
         return ["-bool", "true" if spec["want"] == "1" else "false"]
     return [f"-{spec['type']}", spec["want"]]  # -int / -float, typed per the plist
@@ -721,9 +701,15 @@ def _apply_layout(specs, relaunch: bool = True) -> None:
     import subprocess
 
     for s in specs:
-        seed = _global_key_map_seed() if s["type"] == "keymap" else None
+        # `--keys` skips the drift check, which for a keymap row would remove a
+        # ⌘K the user bound themselves, or write back a dictionary iTerm2 never
+        # stored and so replace its stock bindings with nothing.
+        if s["type"] == "keymap" and _aligned(s, _current(s)):
+            print(f"  unchanged: {s['key']} holds no beacon binding on {s['entry']}")
+            continue
+        keymap = _global_key_map() if s["type"] == "keymap" else None
         r = subprocess.run(["defaults", "write", "com.googlecode.iterm2",
-                            s["key"], *_defaults_write_args(s, seed)],
+                            s["key"], *_defaults_write_args(s, keymap)],
                            capture_output=True, text=True, timeout=10)
         ok = "wrote" if r.returncode == 0 else f"FAILED: {r.stderr.strip()}"
         print(f"  {ok}: {s['key']} = {s['want']}")

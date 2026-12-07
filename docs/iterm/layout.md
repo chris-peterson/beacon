@@ -228,13 +228,9 @@ What's on it, how to read the merge order, and how work gets onto it are on the 
 
 Whether the links are clickable is your terminal's call. iTerm2 renders them, and agterm does depending on its settings.
 
-## Switching sessions
+## Key bindings
 
-Press **⌘K** at a zsh prompt for [`beacon pick`](/cli?id=beacon-pick): every session in a filterable list, the ones waiting on you first. ↵ raises the one you pick, ⌥W and ⌥C open its project page and directory, and Esc hands the terminal back.
-
-A Command chord never reaches the shell, so the key takes two halves. `beacon layout` adds an app-wide key binding (Settings → Keys → Key Bindings) that makes ⌘K send a sequence of its own, and the shell integration binds that sequence to the picker. The binding is app-wide rather than in a profile, so it applies in every profile without replacing your own mappings. It takes the place of ⌘K's Clear Buffer, which stays in the Edit menu. Outside iTerm2, or to add a key of your own, `beacon config pick-key` binds one in the shell (`^[p` for Option-P, with Option sent as Esc+).
-
-For a key that works from any app, create a dedicated hotkey window (**Settings → Keys → Hotkey**) and set its profile's **Send text at start** (Profiles → General) to `beacon pick`. Inside a Claude Code session, `/beacon switch` lists the other sessions in the band above the prompt.
+beacon 3.0.0's `beacon layout` bound ⌘K to a session picker that 3.0.1 removed, which leaves ⌘K typing an escape sequence into the pane. `beacon layout --write` takes that binding back, and ⌘K is Clear Buffer again. A ⌘K you bound to something else yourself is left alone.
 
 beacon's profile carries no key mappings of its own, so the keys you mapped in your `Default` profile work in beacon's panes unchanged.
 
@@ -353,8 +349,8 @@ These shape no surface of their own.
 | Notification Center alerts and escape sequence-generated alerts (Profiles → Terminal) | whatever your own profile sets | the tab color already shows the permission and idle prompts these announce; whether a second signal helps is yours to decide | Yes: `beacon config iterm-notifications off` turns both off in the beacon profile, `on` turns them on, `reset` hands them back to your profile |
 | `env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE` in `~/.claude/settings.json` | unset for the modern [tab look](#tab-look), `"1"` for legacy, only with iTerm2 | it's the switch for Claude Code's status reports, which iTerm2 3.7.5+ draws on the tab | Yes: `beacon config tab.look` sets or removes it; `install` leaves a value it would have to change |
 | Key Mappings (Profiles → Keys) | nothing: the beacon profile carries no mappings, so it inherits your `Default` profile's | | Yes, in your own profile, as before |
-| Key Bindings (Keys → Key Bindings), app-wide | one entry: ⌘K sends the sequence the shell binds to [`beacon pick`](#switching-sessions) | a Command chord never reaches the shell, and an app-wide binding leaves every profile's own map alone | Yes: delete the ⌘K binding, or decline it in `beacon layout`; ⌘K is Clear Buffer again |
-| `~/.zshrc` | a `source` line for `shell/beacon.zsh` | plain shell panes get the beacon profile, their window title, and the ⌘K binding for `beacon pick` from it | Yes: remove the line, and plain shell panes lose them |
+| Key Bindings (Keys → Key Bindings), app-wide | nothing; `beacon layout` removes the ⌘K binding 3.0.0 added ([key bindings](#key-bindings)) | | Yes, as before |
+| `~/.zshrc` | a `source` line for `shell/beacon.zsh` | plain shell panes get the beacon profile and their window title from it | Yes: remove the line, and plain shell panes lose them |
 
 ## Setup
 

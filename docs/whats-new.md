@@ -2,7 +2,7 @@
 
 beacon 3.0 moves what it shows about a session out of iTerm2 and into Claude Code itself. Through 2.x, the session's lines lived in Claude Code's status line row and an iTerm2 status bar, and a declared mode repainted the whole pane. In 3.0 both live in one panel above the prompt, which Claude Code draws in any terminal. iTerm2 keeps the tab: its color, its two-line label, and the mode's glyph.
 
-So beacon no longer asks you to run iTerm2. The panel, the modes, the sessions view, the tab stack, and `beacon pick` work the same in Ghostty, WezTerm, VS Code's terminal, or anything else that runs Claude Code. [What still needs iTerm2](#what-still-needs-iterm2) is short.
+So beacon no longer asks you to run iTerm2. The panel, the modes, the sessions view, and the tab stack work the same in Ghostty, WezTerm, VS Code's terminal, or anything else that runs Claude Code. [What still needs iTerm2](#what-still-needs-iterm2) is short.
 
 Coming from 2.x? [Migrating from 2.x](#migrating-from-2x) lists what to do, which for most installs is running `/beacon:install-beacon` once.
 
@@ -40,22 +40,6 @@ Both list the sessions with no headings, in **status** order: waiting on you, th
 
 ![The tab stack: one column of status panels, the waiting sessions first, each with its project, branch, task, and buttons, and a purple bar over each paused session.](images/demo-popout.png ':size=480')
 
-## Pick a session from the keyboard
-
-Press **⌘K** at a zsh prompt in iTerm2 and [`beacon pick`](/cli?id=beacon-pick) takes over the terminal with every session, two lines each, in the status order above: the project, branch, and task, then what it waits on or its latest turn. Type to narrow the list by project, branch, task, or note.
-
-| Key | Does |
-|:---|:---|
-| ↑ ↓ | move |
-| ↵ | raise the session's window (iTerm2) |
-| ⌥W / ⌥C | open its project page / its directory in your editor |
-| Tab | flip between status and recency order |
-| Esc | hand the terminal back to the shell |
-
-It reads session state directly, so it works with `beacon serve` stopped. ⌘K comes from an app-wide iTerm2 key binding `beacon layout` adds, since a Command chord never reaches the shell; it takes the place of Clear Buffer, which stays in the Edit menu. In another terminal, or for a key of your own, `beacon config pick-key` binds one in zsh (`^[p` for Option-P); `exec zsh` picks up the change, and `beacon pick` typed at the prompt always works. For a key that works from any app, give an iTerm2 hotkey window's profile `beacon pick` as its text to send at start.
-
-Inside a Claude Code session, **`/beacon`** opens the list in a pane beside the transcript, or above the prompt when Claude Code isn't fullscreen. Type to narrow it and press ↵ to raise the first match, or ↓ / Tab onto the rows; Esc closes it.
-
 ## What still needs iTerm2
 
 Everything iTerm2 still does is about its tabs and windows, which only iTerm2 lets beacon reach:
@@ -63,8 +47,7 @@ Everything iTerm2 still does is about its tabs and windows, which only iTerm2 le
 | Feature | Elsewhere |
 |:---|:---|
 | The **tab**: its color for what Claude is doing, its `project` over `task` label, and the mode's glyph | the panel carries the mode, and the sessions view the color |
-| **Raising a session's window**: ↵ in `beacon pick`, a dashboard card, the tab stack's `[ go ]` | the list still shows every session; switch to it yourself |
-| **⌘K** opening `beacon pick` | `/beacon` inside Claude Code; at a shell, `beacon config pick-key` binds a zsh key of your own, or type `beacon pick` |
+| **Raising a session's window**: a dashboard card, the tab stack's `[ go ]` | the list still shows every session; switch to it yourself |
 | The tab strip's **layout** (`beacon layout`, the `tab.*` and `pane-title-bar` settings) | not needed: the panel and the sessions view have no layout of their own |
 | The **badge**, off by default | the panel names the project, and the sessions view the activity |
 
