@@ -50,7 +50,7 @@ Under the head row, one line per kind of thing, and a kind with nothing in it ta
 | open CRs | each with its title and the issues it closes |
 | open issues | the ones no open CR on the row closes yet; one this session filed with `/anchor:issue` leads on a line of its own, with its title |
 
-![A paused session: the purple ribbon reading "paused · waiting on design review before the toggle lands" with "type to resume" at its right, then the delivered line with a struck-through !30 merged and v3.1.0 released, then the open CR !32 dark mode toggle.](images/statusline-paused.png)
+![A paused session on its muted purple ribbon: the head row, then "⏸ paused" under the project beside "waiting on design review before the toggle lands", then the delivered line with a struck-through !30 merged and v3.1.0 released, then the open CR !32 dark mode toggle.](images/statusline-paused.png)
 
 A CR moves to the delivered line when it merges, whether that happened through `/anchor:merge`, in the forge's web UI, or from another session. beacon reads each CR's state from GitHub or GitLab in the background as the session works, at most every ten minutes per CR, so the move can trail the merge by that much. An issue or CR closed without merging keeps being read, so if it's reopened it goes back to the open lines.
 

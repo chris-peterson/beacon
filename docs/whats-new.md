@@ -14,23 +14,23 @@ It replaces both the status line row and the iTerm2 status bar, and it works the
 
 ## Modes show in the panel
 
-A mode you declare (`pause`, `release`, `done`) now opens the panel with a bar in the mode's own hue, carrying its glyph, its name, and your note. The mode's name also joins the labels at the right of Claude Code's footer, so it still shows with the panel collapsed. Your pane keeps its own background in every mode, and the bar's text meets WCAG AA contrast on every hue; the hues and their ratios are on [the palette](/palette).
+A mode you declare (`pause`, `release`, `done`) now turns the whole panel into one slab of the mode's own hue, with the mode's glyph and name in bold under the project, beside your note. The mode's name also joins the labels at the right of Claude Code's footer, so it still shows with the panel collapsed. Your pane keeps its own background in every mode, and the slab's text meets WCAG AA contrast on every hue; the hues and their ratios are on [the palette](/palette).
 
 **`pause`**: you've stepped away. Your next prompt lifts it.
 
-![A paused session's panel: the purple bar reading "paused · waiting on design review before the toggle lands" with "type to resume" at its right, above what the session delivered and the change request it has open.](images/statusline-paused.png)
+![A paused session's panel on a muted purple slab: the project, branch, and task with the code and web buttons across the top, then "⏸ paused" under the project beside "waiting on design review before the toggle lands", above what the session delivered and the change request it has open.](images/statusline-paused.png)
 
 **`release`**: a release is underway. The release skill sets it, and it clears once the release is published; the release's link stays on the panel.
 
-![A releasing session's panel: the navy bar reading "releasing · cutting v3.1.0: waiting on the canary", above a merged change request and the open one for the changelog.](images/statusline-release.png)
+![A releasing session's panel on a navy slab: "🚀 releasing" under the project beside "cutting v3.1.0: waiting on the canary", above a merged change request and the open one for the changelog.](images/statusline-release.png)
 
-**`done`**: the session is finished and ready to hand off. Its bar is the dimmest, so a finished session reads as lights out.
+**`done`**: the session is finished and ready to hand off. Its slab is the dimmest, so a finished session reads as lights out.
 
-![A finished session's panel: the near-black bar reading "done · handed off to on-call", above what the session merged and released.](images/statusline-done.png)
+![A finished session's panel on a near-black slab: "🏁 done" under the project beside "handed off to on-call", above what the session merged and released.](images/statusline-done.png)
 
-**`retro`**: writing up what happened. A retro runs long, so it has no bar: its note takes the panel's first line, led by its glyph, and the glyph also leads the top row, as it leads the tab.
+**`retro`**: writing up what happened. A retro runs long, so it has no slab: its note takes the first status line, led by its glyph, and the glyph also leads the top row, as it leads the tab.
 
-![A retro session's panel: the purple line "writing up the dark mode rollout" led by a clipboard glyph, above the release the session shipped.](images/statusline-retro.png)
+![A retro session's panel: a clipboard glyph ahead of the project on the top row, then the purple line "writing up the dark mode rollout" led by the same glyph, above the release the session shipped.](images/statusline-retro.png)
 
 ## The tab stack: every session's status panel, on top
 
@@ -38,7 +38,7 @@ The dashboard's **tab stack** button (Chrome and Edge) opens a small window that
 
 Both list the sessions with no headings, in **status** order: waiting on you, then working, then idle, then paused and finished sessions below a rule, on a darker ground. The sort switch in the top line shows which order is in force; click `recency` for newest first whatever the state, and the browser remembers your choice. Each tile adds the session's activity dot, its age, and `go` to raise its window. Click a tile's top row to show its latest turn, with its links as clickable labels rather than addresses. A paused or finished session folds to one dimmed line, so it recedes behind the ones still working.
 
-![The tab stack: one column of status panels, the waiting sessions first, each with its project, branch, task, and buttons, and a purple bar over each paused session.](images/demo-popout.png ':size=480')
+![The tab stack: one column of status panels, the waiting sessions first, each with its project, branch, task, and buttons, a releasing session on its navy slab, and the paused sessions folded to dimmed lines below a rule.](images/demo-popout.png ':size=480')
 
 ## What still needs iTerm2
 
@@ -79,8 +79,8 @@ Check the rest against your setup:
 | named the `beacon-dev` profile in a script, an AppleScript, or a key binding | use `beacon`. The profile keeps its GUID, so iTerm2's default-profile setting and existing windows follow it on their own. |
 | used `beacon config status-panel` or `/beacon on` / `off` | drop them: the panel is always on, so there is nothing to switch. |
 | run the always-on serve service and set `$BEACON_DATA_DIR` or `$XDG_STATE_HOME` | run `beacon serve install` again. Upgrading restarts the 2.x unit as it was, and only a fresh install carries the dir into it, so until then the dashboard reads `~/.local/state/beacon` while your sessions write the dir you set. |
-| run your own dashboard against `beacon serve` | `/mode-bg/<mode>` is gone, since mode cards take the bar's hue. The tab stack's new `/panel/<hash>` and `/open` routes fall under the same `focus_origins` allowlist as the others. |
+| run your own dashboard against `beacon serve` | `/mode-bg/<mode>` is gone, since mode cards take the slab's hue. The tab stack's new `/panel/<hash>` and `/open` routes fall under the same `focus_origins` allowlist as the others. |
 
-The pause, release, and done pane backgrounds and their watermarks are gone with nothing to replace them: the panel's bar and the tab's glyph carry the mode.
+The pause, release, and done pane backgrounds and their watermarks are gone with nothing to replace them: the panel's slab and the tab's glyph carry the mode.
 
 The full list of changes is in the [changelog](https://github.com/chris-peterson/beacon/blob/main/CHANGELOG.md).

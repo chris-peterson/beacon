@@ -30,7 +30,7 @@ python3 dev/demo.py --seed-only      # write static sessions and exit (no serve)
 
 A card per session, colored by what each is doing right now, in the same colors beacon paints on an iTerm2 pane, in one list with no headings. It starts in **status** order: the sessions waiting on you (or flagged) first, glowing red, then the working, then the idle, with paused and finished sessions below a rule on a darker ground. The sort switch in the header shows which order is in force; click `recency` for newest first, and the browser remembers which you chose. A waiting session always takes its own slot, never tucked behind another card for the same project:
 
-![The beacon dashboard: red waiting cards first, then gray idle and amber working ones, and mode cards tinted in their ribbon hues.](images/demo-sessions.png)
+![The beacon dashboard in status order: red waiting cards first, then amber working and gray idle ones, mode cards tinted in their ribbon hues, and the paused sessions below a rule.](images/demo-sessions.png)
 
 - **Gray**: idle, at rest, waiting for its next prompt
 - **Amber**: Claude is working
@@ -51,7 +51,7 @@ Let the board run for a minute and you'll watch it drift redder as work stalls, 
 
 ## The tab stack
 
-**tab stack** (in Chrome and Edge) opens a small window that stays on top of everything else, so your sessions stay in view while you work in your editor. It holds the same sessions as the dashboard, in the same order, stacked in one column, each drawn as that session's [status panel](/statusline): the mode's bar, the project, branch, and task with buttons to raise its window and open its project page and directory, and the change requests and issues underneath. Click a tile's top row to show its latest turn.
+**tab stack** (in Chrome and Edge) opens a small window that stays on top of everything else, so your sessions stay in view while you work in your editor. It holds the same sessions as the dashboard, in the same order, stacked in one column, each drawn as that session's [status panel](/statusline): the mode's hue under the whole tile, the project, branch, and task with buttons to raise its window and open its project page and directory, and the change requests and issues underneath. Click a tile's top row to show its latest turn.
 
 ## On Windows or a non-iTerm terminal
 
