@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.0.1
 
 ### The session picker and ⌘K are gone, and ⌘K clears again
 

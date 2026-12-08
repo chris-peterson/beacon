@@ -1,6 +1,6 @@
 {
   "name": "beacon",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "At-a-glance awareness across concurrent Claude Code sessions: a status panel above the Claude Code prompt, a CLI and browser dashboard on any terminal, and painted iTerm2 chrome.",
   "author": {
     "name": "chris-peterson"
