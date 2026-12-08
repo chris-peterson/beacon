@@ -1351,7 +1351,7 @@ The plugin shall draw each mode's ribbon (STATUS-09) on the `band` hue named for
 | `pause`, set by the idle sweep (STATE-16) | `#383b4c` slate | `inactive` | 10.38:1 | 6.10:1 | left, not set aside |
 | `release` | `#2a3a63` "launch-sky" navy | `releasing` | 10.46:1 | 6.15:1 | a launch in flight |
 | `retro` | none | `retro` | | | its glyph is its mark |
-| `done` | `#2b2633` near-black "powered off" | `done` | 13.80:1 | 8.11:1 | lights out |
+| `done` | `#121117` black "powered off" | `done` | 17.62:1 | 10.35:1 | lights out |
 
 Both foregrounds shall reach WCAG AA (4.5:1) on every band, as THEME-04 asks of every other text color beacon draws; the ribbon sits on its own ground rather than the terminal's, so it is measured there. The table's ratios are that measure, and `test_the_mode_ribbon_meets_wcag_aa` reads the two foregrounds out of the hooks module so the check and the drawing cannot drift. Every band is dark, so one light foreground serves all of them and the ribbon reads the same on a light terminal theme.
 

@@ -185,12 +185,12 @@ A mode is something you (or a skill) declare. Each carries a **glyph on the tab*
   <div class="pal-card">
     <div class="pal-pane" style="background: var(--ground)">
       <span class="tab" style="color: #8b8fa0">🏁 checkout-api</span>
-      <div class="ribbon" style="background: #2b2633"><span><b>🏁 done</b> · handed to review</span></div>
+      <div class="ribbon" style="background: #121117"><span><b>🏁 done</b> · handed to review</span></div>
     </div>
     <div class="pal-meta">
       <h4>done <span class="cmd">beacon done</span></h4>
       <p>Session complete, ready to hand off. The dimmest ribbon, "powered off". The tab shows the project alone, with no task line.</p>
-      <div class="hexrow"><span>glyph 🏁</span><span><span class="sw" style="background:#2b2633"></span>ribbon #2b2633</span><span>footer <code>done</code></span></div>
+      <div class="hexrow"><span>glyph 🏁</span><span><span class="sw" style="background:#121117"></span>ribbon #121117</span><span>footer <code>done</code></span></div>
     </div>
   </div>
 
@@ -327,6 +327,6 @@ A mode's ribbon sits on its own hue rather than Dracula's background, so it's me
 |:---|--:|--:|
 | `pause` `#44385f` | 9.97 | 5.86 |
 | `release` `#2a3a63` | 10.46 | 6.15 |
-| `done` `#2b2633` | 13.80 | 8.11 |
+| `done` `#121117` | 17.62 | 10.35 |
 
 The full color contract lives in the [specification](/spec) (THEME, BADGE, RENDER, STATUS); tab and ribbon hexes are tunable in one place in `scripts/beacon` (`COLOR_PALETTE`, `MODE_SPECS`), the status lines' SGR codes beside them (`STATUSLINE_CR_SGR`, `STATUSLINE_ISSUE_SGR`, `STATUSLINE_CR_BLOCKED_SGR`, `STATUSLINE_ISSUE_BLOCKED_SGR`, `STATUSLINE_TREE_SGR`, `STATUSLINE_DELIVERED_SGR`, `STATUSLINE_VERB_SGR`, `STATUSLINE_TITLE_SGR`), and the hexes the panel draws them and the ribbon's text in at the top of `hooks/status-panel.tsx`.

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### The done slab is black, and a review's slab is wine
+
+A `done` session's status panel now sits on a near-black slab (`#121117`),
+so it stands apart from the terminal's own background instead of nearly
+matching it; its card in the dashboard and tab stack takes the same hue. A
+review waiting on you draws its slab in wine (`#55263a`) rather than mustard,
+echoing the red tab that says the session is waiting on you.
+
 ## 3.0.1
 
 ### The session picker and ⌘K are gone, and ⌘K clears again

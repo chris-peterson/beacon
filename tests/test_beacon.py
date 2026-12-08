@@ -8191,6 +8191,8 @@ class PaletteHexesRestatedElsewhere(unittest.TestCase):
         # The sweep's inactive look draws its own ribbon, so it clears the same bar.
         bands.update({f"{m}.inactive": spec["inactive"]["band"]
                       for m, spec in self.beacon.MODE_SPECS.items() if spec.get("inactive")})
+        # A held review takes the slab in its own hue (STATUS-04), under the same text.
+        bands["review"] = self.beacon.REVIEW_PANEL["band"]
         self.assertIn("pause", bands)
         self.assertIn("pause.inactive", bands)
         for mode, band in bands.items():

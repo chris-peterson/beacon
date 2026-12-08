@@ -706,7 +706,7 @@ REVIEW_KIND = "review"
 # opens with (STATUS-09) in a hue of its own. It leads ahead of a declared mode
 # in the panel as its glyph does on the tab, since it is what wants the user now.
 # Dark like a mode's band, so the slab's one light foreground reads on it.
-REVIEW_PANEL = {"glyph": BLOCKED_TITLE_LEADS[REVIEW_KIND].strip(), "label": "in review", "band": "#4a3a22"}
+REVIEW_PANEL = {"glyph": BLOCKED_TITLE_LEADS[REVIEW_KIND].strip(), "label": "in review", "band": "#55263a"}
 
 # Static badge format. The task slot self-collapses when empty — beacon_task
 # carries " · <task>" when set, "" when absent (BADGE-03). Both writers
@@ -796,7 +796,7 @@ MODE_SPECS = {
         "glyph": "🏁",
         "stood_down": True,
         "label": "done",
-        "band": "#2b2633",
+        "band": "#121117",
     },
 }
 

@@ -280,15 +280,15 @@ describe('status panel', () => {
   test('STATUS-04: a held review takes the slab\'s hue, its label in the gutter above the mode\'s, with its target', async ($, on) => {
     const reviewing = JSON.stringify({
       ...JSON.parse(PAUSED),
-      review: { glyph: '👀', label: 'in review', band: '#4a3a22', target: 'https://example.com/acme/pull/7', href: 'https://example.com/acme/pull/7' },
+      review: { glyph: '👀', label: 'in review', band: '#55263a', target: 'https://example.com/acme/pull/7', href: 'https://example.com/acme/pull/7' },
     })
     worldOf(on, { head: reviewing, statusline: '' })
     await started($)
     const drawn = await $.ui.render(BAND)
     const text = textOf(drawn)
     expect(text.indexOf('👀 in review')).toBeLessThan(text.indexOf('⏸ paused'))
-    expect(propsOf(drawn, '👀 in review')).toMatchObject({ backgroundColor: '#4a3a22', bold: true })
-    expect(propsOf(drawn, 'acme')).toMatchObject({ backgroundColor: '#4a3a22' })
+    expect(propsOf(drawn, '👀 in review')).toMatchObject({ backgroundColor: '#55263a', bold: true })
+    expect(propsOf(drawn, 'acme')).toMatchObject({ backgroundColor: '#55263a' })
     expect(hrefsOf(drawn)).toContain('https://example.com/acme/pull/7')
   })
 
