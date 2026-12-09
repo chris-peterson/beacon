@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.0.2
 
 ### The done slab is black, and a review's slab is wine
 
