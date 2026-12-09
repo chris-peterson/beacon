@@ -3833,7 +3833,30 @@ class QualifyDeliverable(BeaconTest):
         for owner, ref, want, name in self.CASES:
             with self.subTest(case=name):
                 self.assertEqual(
-                    self.beacon._qualify_deliverable({"ref": ref, "project": owner}), want)
+                    self.beacon._qualify_deliverable({"ref": ref, "project": owner}, {}), want)
+
+    def test_no_labels_leaves_the_ref_bare(self):
+        self.assertEqual(
+            self.beacon._qualify_deliverable({"ref": "!5", "project": "gl:dotnet/ci"}, None), "!5")
+
+    def test_projects_sharing_a_name_are_led_by_enough_path_to_differ(self):
+        labels = self.beacon._project_labels(
+            ["gl:dotnet/ci", "gl:enterpriseservices/ci", "gl:dotnet/tools"])
+        self.assertEqual(labels, {"gl:dotnet/ci": "dotnet/ci",
+                                  "gl:enterpriseservices/ci": "enterpriseservices/ci",
+                                  "gl:dotnet/tools": "tools"})
+        self.assertEqual(self.beacon._qualify_deliverable(
+            {"ref": "!5", "project": "gl:dotnet/ci"}, labels), "dotnet/ci!5")
+
+    def test_a_shared_parent_extends_further(self):
+        self.assertEqual(
+            self.beacon._project_labels(["gl:a/infra/ci", "gl:b/infra/ci"]),
+            {"gl:a/infra/ci": "a/infra/ci", "gl:b/infra/ci": "b/infra/ci"})
+
+    def test_a_group_and_a_project_of_its_name(self):
+        self.assertEqual(
+            self.beacon._project_labels(["gl:acme", "gl:other/acme"]),
+            {"gl:acme": "acme", "gl:other/acme": "other/acme"})
 
 
 class OriginUrlMemo(BeaconTest):

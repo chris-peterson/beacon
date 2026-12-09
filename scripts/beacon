@@ -5645,20 +5645,42 @@ def _safe_links_record(record: dict) -> dict:
     return out
 
 
-def _qualify_deliverable(entry: dict, qualify: bool = True) -> str:
-    """`widgets#42`: the ref led by the last segment of its forge identity
+def _project_labels(owners) -> dict[str, str]:
+    """Each forge identity's label on a row: the last segment of its path
     (`gh:acme/widgets` → `widgets`), the short form GitLab's own reference
-    syntax uses; the bare ref when `qualify` is false. Once the row spans two
-    projects every ref carries it, the session's own project included, because
-    a bare `!16` reads the same in each. The forge prefix is stripped as well
+    syntax uses, extended a segment at a time for identities whose labels
+    collide until they differ (`gl:dotnet/ci`, `gl:enterpriseservices/ci` →
+    `dotnet/ci`, `enterpriseservices/ci`). The links already tell such refs
+    apart; the label is all a reader has. The forge prefix is stripped as well
     as the owner: a group-scoped identity (`gl:acme`, which a GitLab epic
-    resolves to) has no `/` to split on. A release ref is a version rather than
-    a sigil, so a space keeps `widgets v2.0.0` from running together."""
+    resolves to) has no `/` to split on."""
+    segments = {o: o.split(":", 1)[-1].split("/") for o in owners if o}
+    depth = dict.fromkeys(segments, 1)
+    while True:
+        labels = {o: "/".join(segs[-depth[o]:]) for o, segs in segments.items()}
+        claimed: dict[str, list[str]] = {}
+        for o, label in labels.items():
+            claimed.setdefault(label, []).append(o)
+        grow = [o for group in claimed.values() if len(group) > 1
+                for o in group if depth[o] < len(segments[o])]
+        if not grow:
+            return labels
+        for o in grow:
+            depth[o] += 1
+
+
+def _qualify_deliverable(entry: dict, labels: dict[str, str] | None) -> str:
+    """`widgets#42`: the ref led by its project's label in `labels`
+    (`_project_labels`; an identity it doesn't hold takes its last segment);
+    the bare ref when `labels` is None. Once the row spans two projects every
+    ref carries it, the session's own project included, because a bare `!16`
+    reads the same in each. A release ref is a version rather than a sigil, so
+    a space keeps `widgets v2.0.0` from running together."""
     ref = entry.get("ref", "")
     owner = entry.get("project", "")
-    if not qualify or not owner:
+    if labels is None or not owner:
         return ref
-    name = owner.split(":", 1)[-1].rsplit("/", 1)[-1]
+    name = labels.get(owner) or _project_labels([owner])[owner]
     return f"{name}{ref}" if ref[:1] in "#!&%" else f"{name} {ref}"
 
 
@@ -5681,8 +5703,10 @@ def cmd_drop(args):
     announced = read_state_json("announced.cr", None)
     announced_uri = str(announced.get("uri") or "") if isinstance(announced, dict) else ""
     entries = [e for e in read_state_json("deliverables", []) if isinstance(e, dict)]
+    labels = _project_labels({e.get("project", "") for e in entries})
     matched = [e for e in entries
-               if target in (e.get("ref"), e.get("url"), _qualify_deliverable(e))]
+               if target in (e.get("ref"), e.get("url"),
+                             _qualify_deliverable(e, {}), _qualify_deliverable(e, labels))]
     urls = [e["url"] for e in matched if e.get("url")]
     if announced_uri and target == announced_uri and target not in urls:
         urls.append(target)
@@ -7126,9 +7150,10 @@ def _dependency_layout(urls: list[str], waits_on: dict) -> tuple[list[str], list
     return loose, trees
 
 
-def _row_spans_projects(entries: list[dict], links: dict) -> bool:
-    """Whether the row names more than one project, counting the issues an open
-    CR closes, which it renders too, and the session's own project, which the
+def _row_project_labels(entries: list[dict], links: dict) -> dict[str, str] | None:
+    """The labels that qualify the row's refs (`_project_labels`), or None
+    when the row names one project only, counting the issues an open CR
+    closes, which it renders too, and the session's own project, which the
     head row names. A row wholly in the session's project has nothing for a
     qualifier to tell apart, so its refs read bare; a row wholly in another one
     does, since a bare `#201` reads as the head row's."""
@@ -7138,15 +7163,15 @@ def _row_spans_projects(entries: list[dict], links: dict) -> bool:
     home = read_state("resolved.project_id")
     if entries and home:
         projects.add(home)
-    return len(projects) > 1
+    return _project_labels(projects) if len(projects) > 1 else None
 
 
-def _statusline_item(entry: dict, ref: str, record: dict, sgr: str, cap: int, qualify: bool,
-                     titled: bool = False) -> str:
+def _statusline_item(entry: dict, ref: str, record: dict, sgr: str, cap: int,
+                     labels: dict[str, str] | None, titled: bool = False) -> str:
     """One entry on an open-work line: `ref`, its label as the caller chose
     to qualify it, then (for a CR, or an entry `titled` though its kind stays
     bare) its own title capped at `cap` (none at 0) and the issues it closes,
-    each led by its project when `qualify`."""
+    each led by its project's label when the row has `labels`."""
     url = entry.get("url", "")
     out = f"\033[{sgr}m{_osc8(url, ref)}\033[0m"
     if _deliverable_kind(url) != "cr" and not titled:
@@ -7159,7 +7184,7 @@ def _statusline_item(entry: dict, ref: str, record: dict, sgr: str, cap: int, qu
             title = title[:cap - 1].rstrip() + "…"
         out += f" \033[{STATUSLINE_TITLE_SGR}m{title}\033[0m"
     closes = [_osc8(u, _qualify_deliverable(
-                  {"ref": _deliverable_suffix(u), "project": _project_id_from_url(u)}, qualify))
+                  {"ref": _deliverable_suffix(u), "project": _project_id_from_url(u)}, labels))
               for u in record.get("closes") or [] if _deliverable_suffix(u)]
     if closes:
         out += f" \033[{STATUSLINE_TITLE_SGR}m(closes {', '.join(closes)})\033[0m"
@@ -7167,7 +7192,8 @@ def _statusline_item(entry: dict, ref: str, record: dict, sgr: str, cap: int, qu
 
 
 def _statusline_kind_lines(entries: list[dict], links: dict, sgr: str, blocked_sgr: str,
-                           width: int | None, qualify: bool, titled: frozenset[str] = frozenset()) -> list[str]:
+                           width: int | None, labels: dict[str, str] | None,
+                           titled: frozenset[str] = frozenset()) -> list[str]:
     """One kind's open work: the entries with no dependency among them share a
     line, and each dependency tree follows, one entry per line, indented under
     what it waits on or is stacked on. An indented entry waits on something
@@ -7185,11 +7211,11 @@ def _statusline_kind_lines(entries: list[dict], links: dict, sgr: str, blocked_s
     stacked_on = {u: on_row(u, "stacked_on") for u in by_url}
     waits_on = {u: stacked_on[u] + on_row(u, "waits_on") for u in by_url}
     loose, trees = _dependency_layout(list(by_url), waits_on)
-    refs = {u: _qualify_deliverable(e, qualify) for u, e in by_url.items()}
+    refs = {u: _qualify_deliverable(e, labels) for u, e in by_url.items()}
 
     def item(u, cap, blocked=False):
         return _statusline_item(by_url[u], refs[u], links.get(u) or {},
-                                blocked_sgr if blocked else sgr, cap, qualify,
+                                blocked_sgr if blocked else sgr, cap, labels,
                                 _canonical_item_url(u) in titled)
 
     alone = [u for u in loose if _canonical_item_url(u) in titled]
@@ -7229,7 +7255,7 @@ def _statusline_kind_lines(entries: list[dict], links: dict, sgr: str, blocked_s
             # above has just named the project. Placed under anything else, a
             # stacked CR keeps it.
             if above in stacked_on[u]:
-                refs[u] = _qualify_deliverable(by_url[u], False)
+                refs[u] = _qualify_deliverable(by_url[u], None)
             if not depth:
                 lead = ""
             else:
@@ -7244,7 +7270,8 @@ def _statusline_kind_lines(entries: list[dict], links: dict, sgr: str, blocked_s
     return lines
 
 
-def _statusline_open_lines(entries: list[dict], links: dict, qualify: bool) -> list[str]:
+def _statusline_open_lines(entries: list[dict], links: dict,
+                           labels: dict[str, str] | None) -> list[str]:
     """STATUS-03: open work by kind, change requests above the issues they
     answer. Newest first within each line. Splitting by kind rather than packing
     one row is what lets a glance separate "what I'm shipping" from "what I'm
@@ -7262,13 +7289,14 @@ def _statusline_open_lines(entries: list[dict], links: dict, qualify: bool) -> l
               and _canonical_item_url(e["url"]) not in closed]
     width = _terminal_columns()
     return (_statusline_kind_lines(crs, links, STATUSLINE_CR_SGR, STATUSLINE_CR_BLOCKED_SGR,
-                                   width, qualify)
+                                   width, labels)
             + _statusline_kind_lines(issues, links, STATUSLINE_ISSUE_SGR,
-                                     STATUSLINE_ISSUE_BLOCKED_SGR, width, qualify,
+                                     STATUSLINE_ISSUE_BLOCKED_SGR, width, labels,
                                      frozenset(_announced_filed_urls())))
 
 
-def _statusline_delivered_line(entries: list[dict], links: dict, qualify: bool) -> str:
+def _statusline_delivered_line(entries: list[dict], links: dict,
+                               labels: dict[str, str] | None) -> str:
     """STATUS-03: what the session has shipped, on its own line above the
     open work. `~widgets#27~ merged 🏁`. Newest first — the most recent thing
     shipped is the one worth seeing."""
@@ -7280,7 +7308,7 @@ def _statusline_delivered_line(entries: list[dict], links: dict, qualify: bool) 
             word, glyph = STATUSLINE_ABANDONED
         else:
             word, glyph = STATUSLINE_DELIVERED.get(kind, ("done", "✓"))
-        ref = _osc8(url, f"\033[9m{_qualify_deliverable(e, qualify)}\033[29m")
+        ref = _osc8(url, f"\033[9m{_qualify_deliverable(e, labels)}\033[29m")
         parts.append(f"\033[{STATUSLINE_DELIVERED_SGR}m{ref}\033[0m"
                      f" \033[{STATUSLINE_VERB_SGR}m{word} {glyph}\033[0m")
     return STATUSLINE_SEPARATOR.join(parts)
@@ -7413,13 +7441,13 @@ def _status_lines(mode_note: bool = True) -> list[str]:
     # shared row.
     links = _read_links()
     entries = _row_entries(links)
-    qualify = _row_spans_projects(entries, links)
+    labels = _row_project_labels(entries, links)
     rows = [
         STATUSLINE_SEPARATOR.join(
             s for s in (_statusline_mode_segment() if mode_note else "",
                         _statusline_link_segment(entries)) if s),
-        _statusline_delivered_line(entries, links, qualify),
-        *_statusline_open_lines(entries, links, qualify),
+        _statusline_delivered_line(entries, links, labels),
+        *_statusline_open_lines(entries, links, labels),
     ]
     return [r for r in rows if r]
 

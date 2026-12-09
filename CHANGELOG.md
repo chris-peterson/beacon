@@ -10,6 +10,13 @@ matching it; its card in the dashboard and tab stack takes the same hue. A
 review waiting on you draws its slab in wine (`#55263a`) rather than mustard,
 echoing the red tab that says the session is waiting on you.
 
+### Two projects with the same name read apart on the status panel
+
+When a session's status lines carry refs from two projects whose repos share a
+name, such as `dotnet/ci` and `enterpriseservices/ci`, each ref is now led by
+enough of its path to tell them apart (`dotnet/ci!5`, `enterpriseservices/ci!3`)
+rather than both reading `ci!…`.
+
 ## 3.0.1
 
 ### The session picker and ⌘K are gone, and ⌘K clears again
