@@ -6841,7 +6841,7 @@ class StatusLineLinks(BeaconTest):
         self._touch(_mr("site", 5), waits_on=[_mr("toolbox", 159)])
         self.assertEqual(self._lines(), [
             "toolbox!159", "  ↳ site!5",
-            "site!20", "  └ !21", "    └ !22",
+            "site!20", "  ├ !21", "  └ !22",
         ])
 
     def test_a_stack_declared_as_a_dependency_too_reads_as_a_stack(self):
@@ -6850,12 +6850,12 @@ class StatusLineLinks(BeaconTest):
         self._touch(tip, stacked_on=[base], waits_on=[base])
         self.assertEqual(self._lines(), ["!20", "  └ !21"])
 
-    def test_a_stacked_cr_under_another_projects_line_keeps_its_project(self):
+    def test_a_stacked_cr_that_also_waits_elsewhere_stays_under_its_base(self):
         base, tip, other = _mr("site", 20), _mr("site", 21), _mr("toolbox", 159)
         self._touch(other)
         self._touch(base)
         self._touch(tip, stacked_on=[base], waits_on=[other])
-        self.assertEqual(self._lines(), ["site!20", "toolbox!159", "  └ site!21"])
+        self.assertEqual(self._lines(), ["toolbox!159", "site!20", "  └ !21"])
 
     def test_two_stacks_off_one_base_fork_and_a_rail_holds_the_column(self):
         base, left, left_tip, right = _mr("site", 20), _mr("site", 21), _mr("site", 23), _mr("site", 22)
@@ -6863,9 +6863,9 @@ class StatusLineLinks(BeaconTest):
         self._touch(right, stacked_on=[base])
         self._touch(left, stacked_on=[base])
         self._touch(left_tip, stacked_on=[left])
-        self.assertEqual(self._lines(), ["!20", "  ├ !21", "  │ └ !23", "  └ !22"])
+        self.assertEqual(self._lines(), ["!20", "  └┬ !21", "   │ └ !23", "   └ !22"])
         raw = self._raw()
-        for glyph in ("├ ", "│ ", "└ "):
+        for glyph in ("└", "┬ ", "│ ", "└ "):
             self.assertIn(f"\033[{self.beacon.STATUSLINE_TREE_SGR}m{glyph}\033[0m", raw)
 
     def test_a_lone_stack_never_forks(self):
@@ -6873,7 +6873,105 @@ class StatusLineLinks(BeaconTest):
         self._touch(base)
         self._touch(mid, stacked_on=[base])
         self._touch(tip, stacked_on=[mid])
-        self.assertEqual(self._lines(), ["!20", "  └ !21", "    └ !22"])
+        self.assertEqual(self._lines(), ["!20", "  ├ !21", "  └ !22"])
+
+    def test_a_run_of_a_stack_keeps_one_column(self):
+        mrs = [_mr("site", n) for n in range(20, 26)]
+        self._touch(mrs[0])
+        for below, above in zip(mrs, mrs[1:]):
+            self._touch(above, stacked_on=[below])
+        self.assertEqual(self._lines(), ["!20", "  ├ !21", "  ├ !22", "  ├ !23", "  ├ !24", "  └ !25"])
+
+    def test_a_run_under_a_fork_keeps_the_forks_rail(self):
+        base, left, mid, tip, right = (_mr("site", n) for n in (20, 21, 23, 24, 22))
+        self._touch(base)
+        self._touch(right, stacked_on=[base])
+        self._touch(left, stacked_on=[base])
+        self._touch(mid, stacked_on=[left])
+        self._touch(tip, stacked_on=[mid])
+        self.assertEqual(self._lines(), ["!20", "  └┬ !21", "   │ ├ !23", "   │ └ !24", "   └ !22"])
+
+    def test_a_run_ends_where_its_tip_forks(self):
+        base, mid, left, right = (_mr("site", n) for n in (20, 21, 22, 23))
+        self._touch(base)
+        self._touch(mid, stacked_on=[base])
+        self._touch(right, stacked_on=[mid])
+        self._touch(left, stacked_on=[mid])
+        self.assertEqual(self._lines(), ["!20", "  └ !21", "    └┬ !22", "     └ !23"])
+
+    def test_top_order_hangs_the_tree_from_the_top_of_the_stack(self):
+        self._write_config({"stack_order": "top"})
+        base, mid, tip = _mr("site", 20), _mr("site", 21), _mr("site", 22)
+        self._touch(base)
+        self._touch(mid, stacked_on=[base])
+        self._touch(tip, stacked_on=[mid])
+        self._touch(_mr("site", 5))
+        self._touch(_mr("site", 6), waits_on=[_mr("site", 5)])
+        self.assertEqual(self._lines(), ["!5", "  ↳ !6", "!22", "  ├ !21", "  └ !20"])
+
+    def test_top_order_keeps_a_dependency_on_another_repo_above_the_stack(self):
+        self._write_config({"stack_order": "top"})
+        tool, s5, s14 = _mr("toolbox", 159), _mr("site", 5), _mr("skills", 14)
+        s20, s21, s22 = _mr("site", 20), _mr("site", 21), _mr("site", 22)
+        self._touch(tool)
+        self._touch(s5, waits_on=[tool])
+        self._touch(s14, waits_on=[s5])
+        self._touch(s20, waits_on=[tool])
+        self._touch(s21, stacked_on=[s20])
+        self._touch(s22, stacked_on=[s21])
+        self.assertEqual(self._lines(), ["toolbox!159", "  ↳ site!5", "    ↳ skills!14",
+                                         "site!22", "  ├ !21", "  └ !20"])
+
+    def test_top_order_leads_with_each_top_and_keeps_it_white(self):
+        self._write_config({"stack_order": "top"})
+        base, left, left_tip, right = _mr("site", 20), _mr("site", 21), _mr("site", 23), _mr("site", 22)
+        self._touch(base)
+        self._touch(right, stacked_on=[base])
+        self._touch(left, stacked_on=[base])
+        self._touch(left_tip, stacked_on=[left])
+        self.assertEqual(self._lines(), ["!23", "  └ !21", "!22", "  └ !20"])
+        raw = self._raw()
+        b = self.beacon
+        self.assertIn(f"\033[{b.STATUSLINE_CR_SGR}m\033]8;;{right}\a!22", raw)
+        self.assertIn(f"\033[{b.STATUSLINE_CR_BLOCKED_SGR}m\033]8;;{base}\a!20", raw)
+
+    def test_the_panel_offers_the_order_only_with_a_tree(self):
+        self._touch(_mr("site", 20))
+        self.assertIsNone(self.beacon._status_panel_payload()["stack_order"])
+        self._touch(_gl_issue("site", 1))
+        self._touch(_mr("site", 21), stacked_on=[_mr("site", 20)])
+        payload = self.beacon._status_panel_payload()
+        self.assertEqual(payload["stack_order"], "merge")
+        self.assertIn("!20", payload["lines"][payload["stack_order_line"]])
+        self._write_config({"stack_order": "top"})
+        payload = self.beacon._status_panel_payload()
+        self.assertEqual(payload["stack_order"], "top")
+        self.assertIn("!21", payload["lines"][payload["stack_order_line"]])
+        self.assertNotIn("└", payload["lines"][payload["stack_order_line"]])
+
+    def test_the_order_toggles_and_resets(self):
+        def config(*values):
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.beacon.cmd_config(mock.Mock(setting="stack-order", values=list(values)))
+            return out.getvalue()
+        self.assertEqual(config().strip(), "merge")
+        config("toggle")
+        self.assertEqual(self.beacon._stack_order(), "top")
+        config("toggle")
+        self.assertEqual(self.beacon._stack_order(), "merge")
+        self.assertNotIn("stack_order", json.loads(self.beacon._config_file().read_text()))
+        config("top")
+        config("reset")
+        self.assertEqual(self.beacon._stack_order(), "merge")
+
+    def test_a_malformed_order_reads_as_merge(self):
+        self._write_config({"stack_order": "sideways"})
+        self.assertEqual(self.beacon._stack_order(), "merge")
+
+    def _write_config(self, data):
+        path = self.beacon._config_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data))
 
     def test_a_merged_base_lifts_its_stack_a_level(self):
         self.beacon.write_state("session_started_at", "2026-10-13T09:00:00+00:00")
@@ -7113,7 +7211,7 @@ class StackExpansion(BeaconTest):
         self._touch(top)
         self.beacon._expand_linked_items()
         self.assertEqual(self._urls(), [bottom, b, c, top])
-        self.assertEqual(self._lines(), ["!3", "  └ !4", "    └ !5", "      └ !6"])
+        self.assertEqual(self._lines(), ["!3", "  ├ !4", "  ├ !5", "  └ !6"])
 
     def test_a_base_learned_later_is_placed_under_the_nearer_one(self):
         top, near, far = _mr("site", 6), _mr("site", 5), _mr("site", 4)

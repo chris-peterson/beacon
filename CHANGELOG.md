@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### A deep stack stays in one column, and can read top first
+
+A stack where each CR is built on the one before no longer steps one indent
+deeper per CR on the status panel. The CRs share one column, `├` on each and
+`└` on the last, the way GitHub's stack page lists them, so a nine-CR stack
+fits on the panel instead of walking off the right edge. Two stacks off one
+base now open with `└┬`, lined up under the `┬`, so a fork never reads as a
+straight stack.
+
+While the panel draws a stack or dependency tree, an arrow sits just left of
+its top line: `↓` in merge order, what can merge now on top. Press it to draw
+trees top first (`↑`): the CR you're working on at the margin in white, and
+the CRs it's built on under it, down to the stack's base. Dependencies (`↳`)
+keep their direction in both orders, so a CR in another repo that your stack
+waits on stays above it. The choice is saved to your config, so every session
+follows it, and `beacon config stack-order [merge|top]` sets it from a shell.
+
 ## 3.0.2
 
 ### The done slab is black, and a review's slab is wine

@@ -171,9 +171,9 @@ commands:
       arg: KEYS
 - name: config
   usages:
-  - summary: 'show or change the user config: tab.style, tab.look, tab.indent, tab.font-size, tab.vertical-padding, pane-title-bar, iterm-notifications, auto-pause, origins'
+  - summary: 'show or change the user config: tab.style, tab.look, tab.indent, tab.font-size, tab.vertical-padding, pane-title-bar, iterm-notifications, auto-pause, origins, stack-order'
     args:
-    - name: tab|tab.style|tab.look|tab.indent|tab.indent.1|tab.indent.2|tab.font-size|tab.vertical-padding|pane-title-bar|iterm-notifications|auto-pause|origins
+    - name: tab|tab.style|tab.look|tab.indent|tab.indent.1|tab.indent.2|tab.font-size|tab.vertical-padding|pane-title-bar|iterm-notifications|auto-pause|origins|stack-order
       choices:
       - tab
       - tab.style
@@ -187,6 +187,7 @@ commands:
       - iterm-notifications
       - auto-pause
       - origins
+      - stack-order
       optional: true
     - name: VALUE
       optional: true

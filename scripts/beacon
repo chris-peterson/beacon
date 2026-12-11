@@ -433,7 +433,7 @@ _beacon() {
     'install:run all install steps (wrapper, completions, + iTerm2 adapter if present)'
     'refresh-iterm-profiles:re-render the iTerm2 dynamic profile from config'
     'layout:audit or apply the app-wide iTerm2 fleet layout'
-    'config:show or change the user config (tab.style, tab.look, tab.indent, tab.font-size, tab.vertical-padding, pane-title-bar, iterm-notifications, auto-pause, origins)'
+    'config:show or change the user config (tab.style, tab.look, tab.indent, tab.font-size, tab.vertical-padding, pane-title-bar, iterm-notifications, auto-pause, origins, stack-order)'
     'copy-url:copy the resolved URL to the clipboard'
     'open-url:open the project page (buttons.web.cmd)'
     'open-code:open a directory in the configured editor'
@@ -526,7 +526,7 @@ _beacon() {
       ;;
     config)
       case "$CURRENT" in
-        3) compadd tab tab.style tab.look tab.indent tab.indent.1 tab.indent.2 tab.font-size tab.vertical-padding pane-title-bar iterm-notifications auto-pause origins ;;
+        3) compadd tab tab.style tab.look tab.indent tab.indent.1 tab.indent.2 tab.font-size tab.vertical-padding pane-title-bar iterm-notifications auto-pause origins stack-order ;;
         4) [[ "${words[3]}" == tab ]] && compadd reset
            [[ "${words[3]}" == tab.style ]] && compadd minimal compact regular
            [[ "${words[3]}" == tab.look ]] && compadd modern legacy
@@ -536,6 +536,7 @@ _beacon() {
            [[ "${words[3]}" == pane-title-bar ]] && compadd on off reset
            [[ "${words[3]}" == iterm-notifications ]] && compadd on off reset
            [[ "${words[3]}" == auto-pause ]] && compadd 30m 1h 2h off
+           [[ "${words[3]}" == stack-order ]] && compadd merge top toggle reset
            [[ "${words[3]}" == origins ]] && compadd add remove ;;
         5) [[ "${words[3]}" == origins ]] && _message 'origin (scheme://host[:port])' ;;
       esac
@@ -921,6 +922,24 @@ def _iterm_notifications() -> bool | None:
         return raw
     log_error("config.iterm_notifications", f"iterm_notifications {raw!r} is not true or false")
     return None
+
+
+# STATUS-03 *Dependencies*: which way a tree reads, top to bottom. `merge` leads
+# with what can merge now; `top` leads with the top of a stack, the CR being
+# worked on, as a forge draws a stack.
+STACK_ORDERS = ("merge", "top")
+
+
+def _stack_order() -> str:
+    """The order the status lines draw a tree in (`stack_order` in the user
+    config, STATUS-03), `merge` by default."""
+    raw = _load_config().get("stack_order")
+    if raw is None:
+        return STACK_ORDERS[0]
+    if isinstance(raw, str) and raw.strip().lower() in STACK_ORDERS:
+        return raw.strip().lower()
+    log_error("config.stack_order", f"stack_order {raw!r} is not one of {', '.join(STACK_ORDERS)}")
+    return STACK_ORDERS[0]
 
 
 def _on_off(value: bool) -> str:
@@ -7025,14 +7044,24 @@ def _statusline_link_segment(entries: list[dict]) -> str:
 
 # Two relations, two glyph families, so "built on" and "merge after" tell apart
 # at a glance. A stacked CR is built on the one above it, so it hangs off that
-# CR in box-drawing as a branch would: `└` on the last stack off a base, `├`
-# while another follows, and `│` holding the column between them. A dependency
-# only says "merge that first", so it takes an arrow rather than a joint. `↳`
-# over `⤷`: Menlo and SF Mono carry it, so it never falls back to another face.
-STATUSLINE_STACK_LEAD = "└ "
-STATUSLINE_STACK_FORK = "├ "
-STATUSLINE_STACK_RAIL = "│ "
-STATUSLINE_WAIT_LEAD = "↳ "
+# CR in box-drawing as a branch would. A dependency only says "merge that
+# first", so it takes an arrow rather than a joint. `↳` over `⤷`: Menlo and SF
+# Mono carry it, so it never falls back to another face.
+#
+# A run of a stack, each CR the only one built on the one before, keeps one
+# column rather than stepping in a level per CR, as a forge's stack page lists
+# it: `├` on each CR and `└` closing it. Since `├` then means "the next line is
+# built on this one", a fork can't use it for "another stack off my base"
+# follows: a fork opens with `└┬` under its base, and its stacks hang off the
+# `┬`'s stroke, `├` while another follows and `└` on the last, so no fork draws
+# like a run. In `top` order (`_stack_order`) every edge is followed the other
+# way, so the tree hangs from the top of a stack and each line is what the line
+# above it is built on or waits on; the glyphs keep their shape.
+STATUSLINE_STACK_LEAD = "└"
+STATUSLINE_STACK_RUN = "├"
+STATUSLINE_STACK_SPLIT = "┬"
+STATUSLINE_STACK_RAIL = "│"
+STATUSLINE_WAIT_LEAD = "↳"
 # Whatever a lead hangs off is still open, so the lead takes the blocked hue,
 # at normal weight: structure reads a step quieter than the ref it leads.
 STATUSLINE_TREE_SGR = "38;5;247"
@@ -7081,7 +7110,8 @@ def _fit_line(render, width: int | None) -> str:
     return render(0)
 
 
-def _dependency_layout(urls: list[str], waits_on: dict) -> tuple[list[str], list[list[tuple[int, str]]]]:
+def _dependency_layout(urls: list[str], waits_on: dict,
+                       late: frozenset[str] = frozenset()) -> tuple[list[str], list[list[tuple[int, str]]]]:
     """STATUS-03 *Dependencies*: split `urls` (newest first) into the ones
     no other entry depends on or waits on, and trees of `(depth, url)` in render
     order for the rest.
@@ -7144,7 +7174,12 @@ def _dependency_layout(urls: list[str], waits_on: dict) -> tuple[list[str], list
             for c in children[u]:
                 visit(c)
 
-        for root in (u for u in urls if u in component and not parents[u]):
+        # A root in `late` (a stack's base, or its top drawn top first) is
+        # drawn after the others in its tree, so what a stacked CR also waits on
+        # is already placed when its stack reaches it, and it lands under its
+        # stack rather than under the prerequisite.
+        for root in sorted((u for u in urls if u in component and not parents[u]),
+                           key=lambda u: u in late):
             visit(root)
         trees.append(order)
     return loose, trees
@@ -7191,10 +7226,26 @@ def _statusline_item(entry: dict, ref: str, record: dict, sgr: str, cap: int,
     return out
 
 
+def _row_edges(entries: list[dict], links: dict) -> tuple[dict, dict]:
+    """The edges between `entries` that STATUS-03 *Dependencies* draws: what
+    each is stacked on, and everything it waits on (its stack bases included),
+    both limited to entries on the row."""
+    canonical = {_canonical_item_url(e["url"]): e["url"] for e in entries}
+
+    def on_row(u, field):
+        return [canonical[c] for p in (links.get(u) or {}).get(field) or []
+                if (c := _canonical_item_url(p)) in canonical]
+
+    stacked_on = {e["url"]: on_row(e["url"], "stacked_on") for e in entries}
+    waits_on = {u: bases + on_row(u, "waits_on") for u, bases in stacked_on.items()}
+    return stacked_on, waits_on
+
+
 def _statusline_kind_lines(entries: list[dict], links: dict, sgr: str, blocked_sgr: str,
                            width: int | None, labels: dict[str, str] | None,
-                           titled: frozenset[str] = frozenset()) -> list[str]:
-    """One kind's open work: the entries with no dependency among them share a
+                           titled: frozenset[str] = frozenset()) -> tuple[list[str], int | None]:
+    """One kind's open work, and the index of its first tree's top line (None
+    with no tree): the entries with no dependency among them share a
     line, and each dependency tree follows, one entry per line, indented under
     what it waits on or is stacked on. An indented entry waits on something
     still open on the row, so it takes `blocked_sgr`, and what is left in `sgr`
@@ -7202,15 +7253,17 @@ def _statusline_kind_lines(entries: list[dict], links: dict, sgr: str, blocked_s
     carries its title on a line of its own ahead of the shared one; one in a
     dependency tree carries it on its tree line."""
     by_url = {e["url"]: e for e in entries}
-    canonical = {_canonical_item_url(u): u for u in by_url}
-
-    def on_row(u, field):
-        return [canonical[c] for p in (links.get(u) or {}).get(field) or []
-                if (c := _canonical_item_url(p)) in canonical]
-
-    stacked_on = {u: on_row(u, "stacked_on") for u in by_url}
-    waits_on = {u: stacked_on[u] + on_row(u, "waits_on") for u in by_url}
-    loose, trees = _dependency_layout(list(by_url), waits_on)
+    stacked_on, waits_on = _row_edges(entries, links)
+    if _stack_order() == "top":
+        # Top first: what a CR is built on hangs under it, so the line at the
+        # margin, the one in white, is the top of the stack being worked on. A
+        # dependency keeps its way round, so `↳` says "merge that first" in
+        # either order, and a prerequisite two CRs wait on still shows both.
+        depends = {u: [p for p in waits_on[u] if p not in stacked_on[u]] for u in by_url}
+        stacked_on = {u: [v for v in by_url if u in stacked_on[v]] for u in by_url}
+        waits_on = {u: stacked_on[u] + depends[u] for u in by_url}
+    stack_roots = frozenset(u for u in by_url if any(u in stacked_on[v] for v in by_url))
+    loose, trees = _dependency_layout(list(by_url), waits_on, stack_roots)
     refs = {u: _qualify_deliverable(e, labels) for u, e in by_url.items()}
 
     def item(u, cap, blocked=False):
@@ -7224,60 +7277,125 @@ def _statusline_kind_lines(entries: list[dict], links: dict, sgr: str, blocked_s
     if shared:
         lines.append(_fit_line(
             lambda cap: STATUSLINE_SEPARATOR.join(item(u, cap) for u in shared), width))
-    def tree_glyph(glyph):
-        return f"\033[{STATUSLINE_TREE_SGR}m{glyph}\033[0m"
-
+    tree_start = None
     for tree in trees:
-        # The next stack off the same base, at the same depth with nothing
-        # shallower between: while one follows, the joint forks and a rail
-        # holds its column on the lines between.
-        def next_stack(i):
-            d, u = tree[i]
-            for j in range(i + 1, len(tree)):
-                dj, v = tree[j]
-                if dj < d:
-                    return None
-                if dj == d:
-                    return j if set(stacked_on[v]) & set(stacked_on[u]) else None
-            return None
-
-        rails = [set() for _ in tree]
-        forks = set()
-        for i, (depth, u) in enumerate(tree):
-            if depth and stacked_on[u] and (j := next_stack(i)) is not None:
-                forks.add(i)
-                for k in range(i + 1, j):
-                    rails[k].add(depth)
-
-        above = None
-        for i, (depth, u) in enumerate(tree):
-            # A stack is one repo's branches, so a base on the line directly
-            # above has just named the project. Placed under anything else, a
-            # stacked CR keeps it.
-            if above in stacked_on[u]:
-                refs[u] = _qualify_deliverable(by_url[u], None)
-            if not depth:
-                lead = ""
-            else:
-                joint = (STATUSLINE_WAIT_LEAD if not stacked_on[u]
-                         else STATUSLINE_STACK_FORK if i in forks else STATUSLINE_STACK_LEAD)
-                columns = "".join(tree_glyph(STATUSLINE_STACK_RAIL) if c in rails[i] else STATUSLINE_INDENT
-                                  for c in range(depth))
-                lead = STATUSLINE_INDENT_GUARD + columns + tree_glyph(joint)
-            lines.append(_fit_line(
-                lambda cap, u=u, lead=lead, d=depth: lead + item(u, cap, d > 0), width))
-            above = u
-    return lines
+        if tree_start is None:
+            tree_start = len(lines)
+        lines.extend(_tree_lines(tree, stacked_on, waits_on, by_url, refs, item, width))
+    return lines, tree_start
 
 
-def _statusline_open_lines(entries: list[dict], links: dict,
-                           labels: dict[str, str] | None) -> list[str]:
-    """STATUS-03: open work by kind, change requests above the issues they
-    answer. Newest first within each line. Splitting by kind rather than packing
-    one row is what lets a glance separate "what I'm shipping" from "what I'm
-    shipping it for"; on GitHub the two are both `#<n>` and share a line only by
-    accident of numbering. An issue an open CR on the row closes is shown in
-    that CR's `(closes …)` and not again on the issue line."""
+def _tree_lines(tree: list[tuple[int, str]], stacked_on: dict, waits_on: dict, by_url: dict,
+                refs: dict, item, width: int | None) -> list[str]:
+    """STATUS-03 *Dependencies*: one tree's lines, from `_dependency_layout`'s
+    `(depth, url)` render order. Each entry hangs off its anchor, the deepest of
+    what it waits on, which is drawn above it; a run of a stack keeps its
+    anchor's column, and a fork opens a split under its base. Positions are in
+    cells, since a fork's stacks sit one cell past its `└`, under the `┬`."""
+    order = [u for _, u in tree]
+    depth = {u: d for d, u in tree}
+    index = {u: i for i, u in enumerate(order)}
+    members = set(order)
+    # Only what is drawn above: `_dependency_layout` dropped the edge that
+    # closes a cycle, which is the one pointing down.
+    parents = {u: [p for p in waits_on[u] if p in members and index[p] < index[u]] for u in members}
+    children = {u: [v for v in order if u in parents[v]] for u in members}
+    # What an entry hangs off: the line directly above when it is one of its
+    # parents, so the joint points at a line it touches, else the deepest.
+    anchor = {u: (order[index[u] - 1] if order[index[u] - 1] in parents[u]
+                  else max(parents[u], key=lambda p: (depth[p], index[p])))
+              for u in members if parents[u]}
+
+    def sole_child(u):
+        bases = [b for b in stacked_on[u] if b in parents[u]]
+        return (len(bases) == 1 and anchor.get(u) == bases[0]
+                and order[index[u] - 1] == bases[0] and children[bases[0]] == [u])
+
+    # A run continues where a CR is the only one built on its base, drawn
+    # directly under it, and that base is itself the only one built on its own:
+    # both sit in one column, so the run never forks. What else the CR waits on
+    # is drawn above the stack, so it doesn't break the run.
+    continues = {u for u in members if sole_child(u) and sole_child(anchor[u])}
+    forks = {}
+    for u in order:
+        if u in anchor and anchor[u] in stacked_on[u] and u not in continues:
+            forks.setdefault(anchor[u], []).append(u)
+    forks = {p: kids for p, kids in forks.items() if len(kids) > 1}
+
+    ref_col, joint_col, glyphs = {}, {}, {}
+    for i, u in enumerate(order):
+        run_on = i + 1 < len(order) and order[i + 1] in continues
+        if u not in anchor:
+            ref_col[u], glyphs[u] = 0, {}
+            continue
+        p = anchor[u]
+        if u in continues:
+            jc = joint_col[p]
+            ref_col[u] = ref_col[p]
+        else:
+            # The root's own lead is empty, so what hangs off it steps in two
+            # cells; anything deeper hangs under its anchor's ref.
+            jc = ref_col[p] if p in anchor else len(STATUSLINE_INDENT)
+            # A fork's stacks hang off the `┬`, one cell past the `└` under
+            # the base.
+            if u in forks.get(p, []):
+                jc += 1
+            ref_col[u] = jc + 2
+        joint_col[u] = jc
+        if u in forks.get(p, []):
+            first = u == forks[p][0]
+            glyph = (STATUSLINE_STACK_SPLIT if first
+                     else STATUSLINE_STACK_LEAD if u == forks[p][-1] else STATUSLINE_STACK_RUN)
+            glyphs[u] = {jc: glyph, **({jc - 1: STATUSLINE_STACK_LEAD} if first else {})}
+        elif p not in stacked_on[u]:
+            glyphs[u] = {jc: STATUSLINE_WAIT_LEAD}
+        else:
+            glyphs[u] = {jc: STATUSLINE_STACK_RUN if run_on else STATUSLINE_STACK_LEAD}
+
+    # The split's stroke holds its column on the lines between its first stack
+    # and its last, wherever the line reaches past it.
+    for p, kids in forks.items():
+        col = joint_col[kids[0]]
+        for k in range(index[kids[0]] + 1, index[kids[-1]]):
+            v = order[k]
+            if ref_col[v] > col + 1 and col not in glyphs[v]:
+                glyphs[v][col] = STATUSLINE_STACK_RAIL
+
+    def tree_glyph(text):
+        return f"\033[{STATUSLINE_TREE_SGR}m{text}\033[0m"
+
+    out = []
+    above = None
+    for u in order:
+        # A stack is one repo's branches, so a base on the line directly above
+        # (in `top` order, the CR built on it) has just named the project.
+        # Placed under anything else, a stacked CR keeps it.
+        if above in stacked_on[u]:
+            refs[u] = _qualify_deliverable(by_url[u], None)
+        lead = ""
+        if u in anchor:
+            cells = [glyphs[u].get(c, " ") for c in range(ref_col[u])]
+            # A glyph and the space after it share one span, so the tree reads as
+            # its joints rather than a run of resets.
+            parts, c = [], 0
+            while c < len(cells):
+                if cells[c] == " ":
+                    parts.append(" ")
+                    c += 1
+                    continue
+                span = cells[c] + (" " if c + 1 < len(cells) and cells[c + 1] == " " else "")
+                parts.append(tree_glyph(span))
+                c += len(span)
+            lead = STATUSLINE_INDENT_GUARD + "".join(parts)
+        out.append(_fit_line(
+            lambda cap, u=u, lead=lead, b=u in anchor: lead + item(u, cap, b), width))
+        above = u
+    return out
+
+
+def _open_groups(entries: list[dict], links: dict) -> tuple[list[dict], list[dict]]:
+    """The open work STATUS-03 draws, newest first: the open CRs, then the
+    issues none of them closes."""
     live = [e for e in reversed(entries) if not e.get("delivered")]
     crs = [e for e in live if _deliverable_kind(e["url"]) == "cr"]
     closed = {_canonical_item_url(u) for e in crs
@@ -7287,12 +7405,27 @@ def _statusline_open_lines(entries: list[dict], links: dict,
     # than earning one each and pushing the row toward wrapping.
     issues = [e for e in live if _deliverable_kind(e["url"]) in ("issue", "epic", "milestone")
               and _canonical_item_url(e["url"]) not in closed]
+    return crs, issues
+
+
+def _statusline_open_lines(entries: list[dict], links: dict,
+                           labels: dict[str, str] | None) -> tuple[list[str], int | None]:
+    """STATUS-03: open work by kind, change requests above the issues they
+    answer. Newest first within each line. Splitting by kind rather than packing
+    one row is what lets a glance separate "what I'm shipping" from "what I'm
+    shipping it for"; on GitHub the two are both `#<n>` and share a line only by
+    accident of numbering. An issue an open CR on the row closes is shown in
+    that CR's `(closes …)` and not again on the issue line."""
+    crs, issues = _open_groups(entries, links)
     width = _terminal_columns()
-    return (_statusline_kind_lines(crs, links, STATUSLINE_CR_SGR, STATUSLINE_CR_BLOCKED_SGR,
-                                   width, labels)
-            + _statusline_kind_lines(issues, links, STATUSLINE_ISSUE_SGR,
-                                     STATUSLINE_ISSUE_BLOCKED_SGR, width, labels,
-                                     frozenset(_announced_filed_urls())))
+    cr_lines, cr_tree = _statusline_kind_lines(crs, links, STATUSLINE_CR_SGR,
+                                               STATUSLINE_CR_BLOCKED_SGR, width, labels)
+    issue_lines, issue_tree = _statusline_kind_lines(issues, links, STATUSLINE_ISSUE_SGR,
+                                                     STATUSLINE_ISSUE_BLOCKED_SGR, width, labels,
+                                                     frozenset(_announced_filed_urls()))
+    tree = cr_tree if cr_tree is not None else (
+        None if issue_tree is None else len(cr_lines) + issue_tree)
+    return cr_lines + issue_lines, tree
 
 
 def _statusline_delivered_line(entries: list[dict], links: dict,
@@ -7421,20 +7554,32 @@ def _status_panel_payload(asking: str | None = None) -> dict:
     recorded = read_state("claude_session_id")
     head = _status_panel_head()
     if asking and recorded and asking != recorded:
-        return {**head, "task": None, "mode": None, "review": None, "lines": []}
+        return {**head, "task": None, "mode": None, "review": None, "lines": [],
+                "stack_order": None, "stack_order_line": None}
     review = _status_panel_review()
     # A mode with a ribbon carries its note there, so line 1 doesn't repeat it.
     ribbon = bool(head["mode"] and head["mode"]["band"])
     # A held review is its own row, so the line STATUS-04 puts in place of the others isn't drawn twice.
-    return {**head, "review": review, "lines": [] if review else _status_lines(mode_note=not ribbon)}
+    if review:
+        return {**head, "review": review, "lines": [], "stack_order": None, "stack_order_line": None}
+    lines, tree = _status_rows(mode_note=not ribbon)
+    return {**head, "review": None, "lines": lines,
+            "stack_order": None if tree is None else _stack_order(), "stack_order_line": tree}
 
 
 def _status_lines(mode_note: bool = True) -> list[str]:
+    """STATUS-01: the status lines, as `_status_rows` draws them."""
+    return _status_rows(mode_note)[0]
+
+
+def _status_rows(mode_note: bool = True) -> tuple[list[str], int | None]:
     """STATUS-01: the status lines the status panel draws under its head
     row: the mode's note, the resolved URL as a link, and the session's
     deliverables, each still carrying its SGR roles. `project` / `task` are the
     head row, so they are not repeated here. Reads only per-session state files,
-    never a forge or git, since the panel reads it on every poll."""
+    never a forge or git, since the panel reads it on every poll. With them,
+    the index of the first dependency tree's top line, where the panel draws
+    its order toggle (STATUS-06), or None with no tree."""
     # One line per class, most urgent first: what mode the session declared and
     # why, what it has shipped, then the open work split by kind. Shipping is
     # rare, and burying it among the open refs is what made it unreadable on a
@@ -7442,14 +7587,14 @@ def _status_lines(mode_note: bool = True) -> list[str]:
     links = _read_links()
     entries = _row_entries(links)
     labels = _row_project_labels(entries, links)
-    rows = [
+    heads = [r for r in (
         STATUSLINE_SEPARATOR.join(
             s for s in (_statusline_mode_segment() if mode_note else "",
                         _statusline_link_segment(entries)) if s),
         _statusline_delivered_line(entries, links, labels),
-        *_statusline_open_lines(entries, links, labels),
-    ]
-    return [r for r in rows if r]
+    ) if r]
+    open_lines, tree = _statusline_open_lines(entries, links, labels)
+    return heads + open_lines, None if tree is None else len(heads) + tree
 
 
 def _is_active(line: str) -> bool:
@@ -8292,6 +8437,29 @@ def _config_auto_pause(values: list[str]) -> None:
                            "Start it with `beacon serve install`."))
 
 
+def _config_stack_order(values: list[str]) -> None:
+    """`stack-order` reads or sets which way a tree reads (STATUS-03), or
+    flips it, the status panel's toggle; every panel redraws on its next read."""
+    usage = f"usage: beacon config stack-order [{' | '.join(STACK_ORDERS)} | toggle | reset]"
+    if not values:
+        print(_stack_order())
+        return
+    if len(values) != 1:
+        sys.exit(usage)
+    value = values[0].strip().lower()
+    if value not in (*STACK_ORDERS, "toggle", "reset"):
+        sys.exit(usage)
+    if value == "toggle":
+        value = next(o for o in STACK_ORDERS if o != _stack_order())
+    data = _config_for_edit()
+    if value in ("reset", STACK_ORDERS[0]):
+        data.pop("stack_order", None)
+    else:
+        data["stack_order"] = value
+    _save_config(data)
+    print(f"stack-order: {_stack_order()} (in {_config_file()})")
+
+
 def cmd_config(args):
     """CMD-32: read and change the user config's settings without editing the
     JSON by hand."""
@@ -8317,6 +8485,8 @@ def cmd_config(args):
         _config_auto_pause(args.values)
     elif args.setting == "origins":
         _config_origins(args.values)
+    elif args.setting == "stack-order":
+        _config_stack_order(args.values)
     else:
         data = _config_for_edit()
         print(f"config: {_config_file()}")
@@ -8326,6 +8496,7 @@ def cmd_config(args):
         print(f"  {'iterm-notifications':<22}{_iterm_notifications_display()}")
         pause =_load_config().get("auto_pause")
         print(f"  {'auto-pause':<22}{str(pause).strip().lower() if pause is not None else AUTO_PAUSE_OFF}")
+        print(f"  {'stack-order':<22}{_stack_order()}")
         origins = sorted(BROWSER_ORIGIN_ALLOWLIST) + _configured_origins(data)
         print(f"  {'origins':<22}{', '.join(origins)}")
 
@@ -9427,11 +9598,12 @@ def _build_parser() -> "argparse.ArgumentParser":
     sp = sub.add_parser("config",
                         help="show or change the user config: tab.style, tab.look, tab.indent, "
                              "tab.font-size, tab.vertical-padding, pane-title-bar, "
-                             "iterm-notifications, auto-pause, origins")
+                             "iterm-notifications, auto-pause, origins, stack-order")
     sp.add_argument("setting", nargs="?",
                     choices=("tab", "tab.style", "tab.look", "tab.indent", "tab.indent.1",
                              "tab.indent.2", "tab.font-size", "tab.vertical-padding",
-                             "pane-title-bar", "iterm-notifications", "auto-pause", "origins"),
+                             "pane-title-bar", "iterm-notifications", "auto-pause", "origins",
+                             "stack-order"),
                     help="the setting to read or change (default: show them all)")
     sp.add_argument("values", nargs="*", metavar="VALUE",
                     help="tab: reset; tab.style: minimal|compact|regular; "
@@ -9441,7 +9613,8 @@ def _build_parser() -> "argparse.ArgumentParser":
                          "pane-title-bar: on | off | reset; "
                          "iterm-notifications: on | off | reset; "
                          "auto-pause: <duration> | off; "
-                         "origins: add|remove <origin>")
+                         "origins: add|remove <origin>; "
+                         "stack-order: merge | top | toggle | reset")
 
     sub.add_parser("copy-url", help="copy the resolved URL to the clipboard via pbcopy")
 

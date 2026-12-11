@@ -200,6 +200,28 @@ describe('status panel', () => {
     expect(world.toasts).toEqual([])
   })
 
+  test('STATUS-03: with a tree drawn, an arrow left of its top line names the order and a press flips it', async ($, on) => {
+    const tree = `${ESC}[1;37m${ESC}]8;;https://example.com/acme/pull/20${ESC}\\!20${ESC}]8;;${ESC}\\${ESC}[0m\n${ESC}[0m  ${ESC}[38;5;247m└ ${ESC}[0m${ESC}[1;37m${ESC}]8;;https://example.com/acme/pull/21${ESC}\\!21${ESC}]8;;${ESC}\\${ESC}[0m\n`
+    const world = worldOf(on, { head: JSON.stringify({ ...JSON.parse(HEAD), stack_order: 'merge', stack_order_line: 1 }), statusline: STATUSLINE + tree })
+    await started($)
+    const ui = await $.ui.mount({ ...BAND, plugin: 'beacon' })
+    expect((await ui.find({ key: 'order' }))?.text).toContain('↓')
+    const drawn = textOf(await $.ui.render(BAND))
+    expect(drawn).toContain('↓!20')
+    expect(drawn.indexOf('↓')).toBeGreaterThan(drawn.indexOf('Fix the widget'))
+    const reads = world.runs.filter(r => r[0] === 'status-panel').length
+    await ui.press({ key: 'order' })
+    expect(ran(world.runs, 'config', 'stack-order', 'toggle')).toBe(true)
+    expect(world.runs.filter(r => r[0] === 'status-panel').length).toBeGreaterThan(reads)
+  })
+
+  test('STATUS-03: with no tree drawn, there is no order to toggle', async ($, on) => {
+    worldOf(on)
+    await started($)
+    const ui = await $.ui.mount({ ...BAND, plugin: 'beacon' })
+    expect(await ui.find({ key: 'order' })).toBeFalsy()
+  })
+
   test('STATUS-06: a session with no state yet draws nothing, rather than saying so', async ($, on) => {
     const empty = JSON.stringify({ project: null, task: null, mode: null, color_state: null, anchor_cwd: null, branch: null, branch_sync: '', branch_slot: null, branch_url: null })
     worldOf(on, { head: empty, statusline: '' })

@@ -7,6 +7,10 @@ const WEB_HUE = '#8be9fd'
 const CODE_HUE = '#ff79c6'
 // The pair reads left to right as near to far: the editor on this directory (`code .`, the command it runs), then the project page out on the web.
 const WEB_LABEL = 'web →'
+// The order toggle is a view setting, not an action, so it takes the tree's own gray (STATUSLINE_TREE_SGR) rather than an action hue.
+const ORDER_HUE = '#9e9e9e'
+// Which way the tree grows from its base: down in merge order, up drawn top first.
+const ORDER_GLYPH: Record<string, string> = { merge: '↓', top: '↑' }
 // The slab's text over a mode's `band` hue, which MODE_SPECS keeps dark so one light foreground reads on every mode; the hint color carries the note, a step below the names and the task.
 const RIBBON_TEXT = '#f8f8f2'
 const RIBBON_HINT = '#bfbfd0'
@@ -67,6 +71,10 @@ type Head = {
   review?: { glyph: string; label: string; band: string; target: string; href: string | null } | null
   /** STATUS-01's lines, with their SGR and OSC-8 sequences. */
   lines: string[]
+  /** STATUS-03: which way the lines draw a tree, `merge` or `top`; null when they draw none, which leaves the toggle off. */
+  stack_order?: 'merge' | 'top' | null
+  /** The index in `lines` of the first tree's top line, where the toggle sits. */
+  stack_order_line?: number | null
 }
 type Style = { bold?: boolean; dim?: boolean; italic?: boolean; strike?: boolean; color?: string }
 type Run = { text: string; style: Style }
@@ -193,6 +201,13 @@ async function openWith($: EngineInterface, verb: 'open-code' | 'open-url'): Pro
   if (r.exitCode !== 0) $.ui.toast(`beacon: ${(r.stderr || r.stdout).trim()}`, { timeoutMs: 4000 })
 }
 
+// The order is the user's, in their config, so every session's panel follows it on its next read; this one redraws at once.
+async function toggleOrder($: EngineInterface): Promise<void> {
+  const r = await beacon($, ['config', 'stack-order', 'toggle'])
+  if (r.exitCode !== 0) $.ui.toast(`beacon: ${(r.stderr || r.stdout).trim()}`, { timeoutMs: 4000 })
+  await refresh($)
+}
+
 // Uncollapsed, the band catches up at once rather than at the next poll.
 function setCollapsed($: EngineInterface, value: boolean): void {
   if (value === collapsed) return
@@ -244,9 +259,10 @@ export const register: Register = on => {
     for (const segs of statusLines) for (const s of segs) if ('href' in s && !links.has(s.label)) links.set(s.label, s.href)
     const parts = [...new Set([head?.project, head?.branch, head?.task].filter((p): p is string => !!p))]
     const used = new Set(parts.filter(p => links.has(p)))
-    const rest = statusLines
-      .map(segs => segs.filter(s => !('href' in s && used.has(s.label))))
-      .filter(segs => segs.some(s => 'href' in s || s.text.replace(/[\s·]/g, '') !== ''))
+    const kept = statusLines
+      .map((segs, at) => ({ at, segs: segs.filter(s => !('href' in s && used.has(s.label))) }))
+      .filter(({ segs }) => segs.some(s => 'href' in s || s.text.replace(/[\s·]/g, '') !== ''))
+    const rest = kept.map(k => k.segs)
     // A session that has written no state yet (its first hook still running) draws nothing, rather than saying so.
     if (parts.length === 0 && rest.length === 0) return next(e)
 
@@ -276,18 +292,23 @@ export const register: Register = on => {
     // The label carries a cell of padding each side, so the inverted block doesn't hug the text.
     const chip = band ? lift(band) : CHIP_GROUND
     // No hotkey: one answers only once ctrl+x tab has moved the focus into the band, and a plain button prints it as `w:` outside the chip.
-    const button = (key: string, text: string, color: string, verb: 'open-url' | 'open-code') => (
-      <Button key={key} plain label={text} onPress={() => void openWith($, verb)}>
+    const chipOf = (key: string, text: string, color: string, onPress: () => void) => (
+      <Button key={key} plain label={text} onPress={onPress}>
         <Text color={color} backgroundColor={chip}>{` ${text} `}</Text>
       </Button>
     )
+    const button = (key: string, text: string, color: string, verb: 'open-url' | 'open-code') =>
+      chipOf(key, text, color, () => void openWith($, verb))
 
-    // Only once the anchor is known: before it, a press could only answer that there is no directory.
+    // The editor and the page only once the anchor is known: before it, a press could only answer that there is no directory.
     // Docked at the end of the head row, the panel's top right, so they hold one place whatever the slab carries under it.
-    const actions = !head?.anchor_cwd ? [] : [
+    const opens = !head?.anchor_cwd ? [] : [
+      button('code', `${head.code_label} .`, CODE_HUE, 'open-code'),
+      ...(head.forge ? [button('web', WEB_LABEL, WEB_HUE, 'open-url')] : []),
+    ]
+    const actions = opens.length === 0 ? [] : [
       <Box key="actions" flexDirection="row" gap={2} flexShrink={0}>
-        {button('code', `${head.code_label} .`, CODE_HUE, 'open-code')}
-        {head.forge ? [button('web', WEB_LABEL, WEB_HUE, 'open-url')] : []}
+        {opens}
       </Box>,
     ]
 
@@ -307,6 +328,16 @@ export const register: Register = on => {
         ...(after ? [fixed(`${key}-a`, after)] : []),
       ]
     })
+    // Ahead of contents' status lines sit the review's target and the mode's note, so the tree's row moves down by as many.
+    const lead = (review ? 1 : 0) + (mode?.band && mode.note_line ? 1 : 0)
+    const treeLine = kept.findIndex(k => k.at === head?.stack_order_line)
+    const treeRow = head?.stack_order && treeLine >= 0 ? lead + treeLine : -1
+    // The order toggle, in the gap left of the tree's top line: an arrow for which way the tree grows from its base, so it reads as how the tree is drawn.
+    const toggle = head?.stack_order ? (
+      <Button key="order" plain label={ORDER_GLYPH[head.stack_order] ?? '↕'} onPress={() => void toggleOrder($)}>
+        <Text color={ORDER_HUE} backgroundColor={band}>{ORDER_GLYPH[head.stack_order] ?? '↕'}</Text>
+      </Button>
+    ) : null
     const contents = [
       // The target is the question the review answers (which changeset, which CR), so it wraps rather than truncating.
       ...(review ? [[<Text key="rv-t" backgroundColor={band} color={RIBBON_HINT}>{review.href ? <Link href={review.href}>{review.target}</Link> : review.target}</Text>]] : []),
@@ -315,9 +346,11 @@ export const register: Register = on => {
       ])] : []),
       ...rest.map(lineOf),
     ]
+    // The gap between the gutter and the lines is two cells, as on the head row; the toggle takes the first of them on its row.
     const hung = Array.from({ length: Math.max(labels.length, contents.length) }, (_, i) => (
-      <Box key={`g-${i}`} flexDirection="row" gap={2}>
+      <Box key={`g-${i}`} flexDirection="row">
         <Box width={gutter} flexShrink={0}>{labels[i] ? [<Text key="label" backgroundColor={band} color={RIBBON_TEXT} bold>{labels[i]}</Text>] : []}</Box>
+        <Box minWidth={2} flexShrink={0}>{i === treeRow && toggle ? [toggle] : []}</Box>
         <Box flexDirection="row" flexShrink={1}>{contents[i] ?? []}</Box>
       </Box>
     ))

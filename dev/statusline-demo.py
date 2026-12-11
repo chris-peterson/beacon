@@ -140,6 +140,8 @@ SCENARIOS = {
 def load_beacon(data_dir: Path):
     os.environ["BEACON_DATA_DIR"] = str(data_dir)
     os.environ["ITERM_SESSION_ID"] = "w0t0p0:STATUS-DEMO"
+    # The shots draw the defaults, not whatever order the developer last toggled.
+    os.environ["XDG_CONFIG_HOME"] = str(data_dir / "xdg-config")
     loader = importlib.machinery.SourceFileLoader("beacon_demo", str(REPO / "scripts" / "beacon"))
     spec = importlib.util.spec_from_loader("beacon_demo", loader)
     beacon = importlib.util.module_from_spec(spec)

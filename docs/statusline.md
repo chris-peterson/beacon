@@ -56,17 +56,21 @@ A CR moves to the delivered line when it merges, whether that happened through `
 
 ## Reading the order
 
-Top to bottom is the order to merge in. **White is what you can merge now**; a CR that waits on another open CR on the row is indented under it and gray until that one merges. Weight still tells a CR (bold) from an issue (regular).
+Top to bottom is the order to merge in, unless you flip it (below). **White is what you can merge now**; a CR that waits on another open CR on the row is indented under it and gray until that one merges. Weight still tells a CR (bold) from an issue (regular).
 
 ![Two projects: storefront-web!41 and ledger-svc!12 at the margin, checkout-api!88 indented under them in gray because it waits on ledger-svc!12.](images/statusline-multi.png)
 
-A **stacked** CR, one whose branch is built on another CR's branch, hangs off it with `└`. Two stacks off one base fork with `├`, a `│` holding the column between them. A CR that depends on another (a forge dependency) is led by `↳`. The difference matters at merge time: a stack merges as its base does and gets retargeted when the base lands, while a dependency waits until the CR it depends on merges.
+A **stacked** CR, one whose branch is built on another CR's branch, hangs off it with `└`. A stack of several CRs, each built on the one before, keeps one column the way GitHub's stack page lists it: `├` on each CR and `└` on the last, so a deep stack doesn't walk off the right edge. Two stacks off one base open a fork with `└┬`, the stacks lined up under the `┬`, a `│` holding its column between them. A CR that depends on another (a forge dependency) is led by `↳`. The difference matters at merge time: a stack merges as its base does and gets retargeted when the base lands, while a dependency waits until the CR it depends on merges.
 
-![A stack in one project: !30 extract color tokens, then └ !31 theme provider and └ !32 dark mode toggle in gray beneath it.](images/statusline-stack.png)
+![A stack in one project: !30 extract color tokens, then ├ !31 theme provider and └ !32 dark mode toggle in gray beneath it, in one column.](images/statusline-stack.png)
 
 When the base merges, it moves to the delivered line, and the rest of the stack moves up a level. beacon re-reads every CR in a stack or dependency chain together when any one of them changes, so the row moves to the new shape in one step.
 
 ![The same stack after !30 merges: !30 struck through as merged, then !31 theme provider with └ !32 dark mode toggle in gray beneath it.](images/statusline-merged.png)
+
+### Flipping the order
+
+Merge order keeps what you're waiting on in front. On a long-lived stack you may rather see the CR you're editing on top, the way GitHub's stack page draws it. While the panel draws a stack or dependency tree, an arrow sits just left of the tree's top line: `↓` while it grows down from its base (merge order). Press it to hang every stack from its top instead (`↑`): the CR you're working on at the margin in white, and the CRs it's built on listed under it in gray, down to the stack's base. Dependencies (`↳`) keep their direction either way, so a CR in another repo that your stack waits on still sits above it. Press it again to go back. The choice is saved in your config, so every session's panel follows it; `beacon config stack-order [merge|top]` sets it from a shell.
 
 ## Refs and projects
 
