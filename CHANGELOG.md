@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+### The web button opens a group from a directory of clones
+
+A session started in a directory of clones, such as `~/src/gitlab/my-group`,
+now gets a web button on the status panel, and pressing it opens that group's
+page (or the GitHub owner's). The group comes from the clones' `origin` URLs
+rather than the directory's name, as `git web` reads it. When the clones belong
+to more than one group, the one named like the directory wins; with none, the
+button reports the candidates instead of guessing. `ssh://` remotes now map to
+their web page too.
+
+### Unselected tab labels are readable again
+
+beacon 3.0 dimmed the labels of the tabs you aren't on to 0.3, which faded
+their project names into the tab. `beacon layout` now takes that value back to
+iTerm2's own default (0.5) under every tab style: the selected tab still leads,
+in full white with its outline, and the rest stay readable. If you set a value
+of your own, the layout leaves it alone.
+
+### Fixes
+
+- `beacon doctor` no longer crashes when iTerm2's preferences can't be read, and
+  `doctor --json` now exits non-zero on a failed check or a recorded error, as
+  the text form does, so it can gate a health check.
+- `beacon export --compress` gzips the dump when it goes to stdout.
+- A `focus_origins` value in the config that isn't a list no longer stops
+  `beacon serve` from starting; serve allows its built-in origins and `doctor`
+  names the setting.
+- `beacon drop` accepts a ref in the form the status panel shows it when the
+  row leads it with more of its project's path (`enterpriseservices/ci!3`).
+- `clear`, `reset`, and a session's end take a caller's badge text
+  (`beacon badge`) off the pane, and `reset` now unpaints the tab label, window
+  title, and engagement as `clear` does.
+- A session started in plan mode, or a `/recipe` run while planning, now reads
+  as planning in the sessions view from its first hook, rather than from its
+  second.
+
+### The ` @ ` location marker is gone
+
+Line 1 of the tab no longer names a second project after the session's own
+(`beacon @ widgets`) while the agent works in another repository. Claude Code's
+handling of the working directory means the marker had stopped appearing, and
+removing it takes a project-root check off every working render. The tab still names
+the project the session started in.
+
 ### A deep stack stays in one column, and can read top first
 
 A stack where each CR is built on the one before no longer steps one indent

@@ -718,13 +718,13 @@ BADGE_FORMAT = r"\(user.beacon_project)\(user.beacon_task)"
 # task on an indented line 2 via beacon_task_nl (a leading newline when set, ""
 # when absent) so the tab reads project over task while the single-line OS
 # window title shows line 1. beacon_title_prefix leads line 1 with the current
-# mode's glyph (MODE_SPECS, TITLE-06), "" in the dev cycle. The project is
+# mode's glyph (MODE_SPECS, TITLE-06), a space in the dev cycle. The project is
 # wrapped in <b> as the one sparing HTML accent so the identity reads as the
 # title (needs iTerm2 HTML tab titles, CLI-18); the task stays plain. Distinct
 # from BADGE_FORMAT so the badge (when enabled, BADGE-15) keeps its single-line
 # " · " form.
 TITLE_FORMAT = (r"<b>\(user.beacon_title_prefix)\(user.beacon_project)</b>"
-                r"\(user.beacon_location)\(user.beacon_task_nl)")
+                r"\(user.beacon_task_nl)")
 
 # The name an *unmanaged* pane carries (TITLE-04): `beacon_title`, the shell's
 # "project else abbreviated cwd", republished every precmd and so never empty.
@@ -2037,17 +2037,102 @@ def _git_remote_url_normalized(cwd: Path) -> str:
     )
     if out.returncode != 0:
         return ""
-    url = out.stdout.strip()
-    if not url:
-        return ""
-    if url.startswith("git@"):
-        host_path = url[len("git@"):]
-        host, _, path = host_path.partition(":")
-        if host and path:
-            url = f"https://{host}/{path}"
+    return _web_url_for_remote(out.stdout)
+
+
+def _web_url_for_remote(url: str) -> str:
+    """The browser page for a remote URL in any form git accepts:
+    `git@host:group/project.git`, `ssh://git@host:22/group/project.git`, or an
+    http(s) URL, which keeps its scheme and port. Empty when it names no path."""
+    url = url.strip().rstrip("/")
     if url.endswith(".git"):
         url = url[:-4]
-    return url.rstrip("/")
+    if "://" in url:
+        scheme, rest = url.split("://", 1)
+        authority, _, path = rest.partition("/")
+        hostport = authority.rsplit("@", 1)[-1]
+        if scheme.lower() not in ("http", "https"):
+            # An ssh port is the forge's ssh daemon, not its web server.
+            hostport, scheme = hostport.split(":", 1)[0], "https"
+    elif ":" in url:
+        authority, _, path = url.partition(":")
+        hostport, scheme = authority.rsplit("@", 1)[-1], "https"
+    else:
+        return ""
+    path = path.strip("/")
+    return f"{scheme}://{hostport}/{path}" if hostport and path else ""
+
+
+_ORIGIN_SECTION_RE = re.compile(r'^\s*\[\s*remote\s+"origin"\s*\]\s*$')
+_CONFIG_SECTION_RE = re.compile(r"^\s*\[")
+_CONFIG_URL_RE = re.compile(r"^\s*url\s*=\s*(.+?)\s*$", re.IGNORECASE)
+
+
+def _clone_origin(repo: Path) -> str:
+    """The `origin` URL of the clone at `repo`. Read from its config file, since
+    a directory of clones is read one clone per child and a process each would
+    cost seconds at SessionStart; a `.git` that is a file (a worktree, a
+    submodule) points elsewhere, so git answers for it."""
+    dot_git = repo / ".git"
+    if dot_git.is_dir():
+        try:
+            lines = (dot_git / "config").read_text(errors="replace").splitlines()
+        except OSError:
+            return ""
+        in_origin = False
+        for line in lines:
+            if _CONFIG_SECTION_RE.match(line):
+                in_origin = bool(_ORIGIN_SECTION_RE.match(line))
+            elif in_origin and (m := _CONFIG_URL_RE.match(line)):
+                return m.group(1)
+        return ""
+    out = subprocess.run(["git", "-C", str(repo), "config", "remote.origin.url"],
+                         capture_output=True, text=True, timeout=2)
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def _group_candidates(cwd: Path) -> list[tuple[str, int]]:
+    """The forge groups (or GitHub owners) the clones below `cwd` belong to, as
+    `(url, clones)` most common first. A child that is a clone counts for its
+    own group; any other child counts through the first clone inside it (a
+    subgroup's project), which keeps a directory of many clones to one read per
+    child. The group comes from each clone's origin, not the directory's name,
+    which need not match."""
+    counts: dict[str, int] = {}
+    try:
+        children = sorted(c for c in cwd.iterdir() if c.is_dir() and not c.name.startswith("."))
+    except OSError:
+        return []
+    for child in children:
+        repo, depth = (child, 1) if (child / ".git").exists() else (None, 2)
+        if repo is None:
+            try:
+                repo = next((g for g in sorted(child.iterdir())
+                             if g.is_dir() and (g / ".git").exists()), None)
+            except OSError:
+                repo = None
+        if repo is None:
+            continue
+        page = _web_url_for_remote(_clone_origin(repo))
+        if not page:
+            continue
+        base, path = page.split("://", 1)[1].split("/", 1)
+        group = "/".join(path.split("/")[:-depth])
+        if group:
+            url = f"{page.split('://', 1)[0]}://{base}/{group}"
+            counts[url] = counts.get(url, 0) + 1
+    return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+def _group_url_at(cwd: Path) -> tuple[str, list[tuple[str, int]]]:
+    """The group page for a directory of clones (STATUS-08), and the candidates
+    it chose among. One group wins outright; among several, the one whose last
+    segment is the directory's name; otherwise none, rather than a guess."""
+    ranked = _group_candidates(cwd)
+    if len(ranked) == 1:
+        return ranked[0][0], ranked
+    exact = [url for url, _ in ranked if url.rsplit("/", 1)[-1].lower() == cwd.name.lower()]
+    return (exact[0] if len(exact) == 1 else ""), ranked
 
 
 def _remote_host(remote_url: str) -> str:
@@ -2640,8 +2725,16 @@ def cmd_open_url(args):
         return
 
     url = _git_remote_url_normalized(target)
+    ranked: list[tuple[str, int]] = []
     if not url:
-        sys.exit(f"no project page: {target} has no git remote named origin")
+        url, ranked = _group_url_at(target)
+    if not url and len(ranked) > 1:
+        listed = "\n".join(f"  {u} ({n})" for u, n in ranked)
+        sys.exit(f"no project page: the clones below {target} belong to more than "
+                 f"one group, and none is named {target.name!r}:\n{listed}")
+    if not url:
+        sys.exit(f"no project page: {target} has no git remote named origin "
+                 f"and no clones below it")
     try:
         # Empty, so a browser this starts gets launchd's environment rather
         # than the caller's (which can be a Claude Code session's).
@@ -2731,9 +2824,8 @@ def cmd_json(_args):
         # null, not "", when nothing supplied one: an absent task is the common
         # case (PROV-02 has no default tier) and it is not the same thing as a
         # task resolved to an empty string.
-        "task": state.get("task_display", state["task"]) or None,
-        "task_provider": (state["task_provider"]
-                          if state.get("task_display", state["task"]) else None),
+        "task": state["task"] or None,
+        "task_provider": state["task_provider"] if state["task"] else None,
         "mode": {"name": state["mode"], "note": state["note"],
                  "glyph": _mode_glyph(state["mode"], state["mode_by"]),
                  "stood_down": _mode_stood_down(state["mode"]),
@@ -3851,7 +3943,12 @@ def cmd_export(args):
     data = json.dumps(payload, indent=2)
     out = getattr(args, "out_file", None)
     if not out:
-        sys.stdout.write(data + "\n")
+        if getattr(args, "compress", False):
+            import gzip
+            sys.stdout.buffer.write(gzip.compress(data.encode("utf-8")))
+            sys.stdout.buffer.flush()
+        else:
+            sys.stdout.write(data + "\n")
         return
     dest = Path(out).expanduser()
     # A dump is every session's turn text in one file, so it lands owner-only
@@ -3993,6 +4090,9 @@ def _allowed_origins() -> set[str]:
     extra = _load_config().get("focus_origins") or []
     if isinstance(extra, str):
         extra = [extra]
+    if not isinstance(extra, list):
+        log_error("config.focus_origins", f"focus_origins {extra!r} is not a list of origins")
+        extra = []
     return set(BROWSER_ORIGIN_ALLOWLIST) | {o.strip() for o in extra if isinstance(o, str) and o.strip()}
 
 
@@ -4711,11 +4811,6 @@ def resolve(cwd: Path | None = None) -> dict:
     return {
         "project": project, "project_provider": p_proj,
         "task": task, "task_provider": p_task,
-        # PROV-02a: where the session is, when that differs from where it
-        # belongs. Kept apart from the task because the two land on different
-        # lines of the tab — a location qualifies the project, not the work.
-        "location": "",
-        "task_display": task,
         "task_nl": task_nl,
         "mode": mode, "note": note.strip(), "mode_by": read_mode_by(),
         "activity": activity,
@@ -4727,14 +4822,6 @@ def resolve(cwd: Path | None = None) -> dict:
         "background": read_background_count(),
         "badge": read_badge(),
     }
-
-
-def _task_display(location: str, task: str) -> str:
-    """The single-line form — `<where> · <what>` — for surfaces that get one
-    string: the badge, `show`, `json`, and the fleet row."""
-    if location and task:
-        return f"{location} · {task}"
-    return location or task
 
 
 # --- CLI bridge ---
@@ -4897,31 +4984,6 @@ def _project_root_at(cwd: Path) -> Path | None:
             if (d / marker).exists():
                 return d
     return None
-
-
-def _git_common_dir(cwd: Path) -> str | None:
-    """The repository's shared git dir, absolute. Linked worktrees each carry
-    their own `.git` (a file, not a directory) but report the same common dir,
-    which is what makes it the identity of the *repository* rather than of one
-    checkout. None outside a git repo."""
-    out = subprocess.run(
-        ["git", "rev-parse", "--git-common-dir"],
-        cwd=cwd, capture_output=True, text=True, timeout=2,
-    )
-    if out.returncode != 0:
-        return None
-    path = out.stdout.strip()
-    if not path:
-        return None
-    # Relative (plain `.git`) when run from the repo root, absolute in a worktree.
-    return str((cwd / path).resolve())
-
-
-def _same_repository(a: Path, b: Path) -> bool:
-    """Whether two directories are checkouts of one repository. A linked
-    worktree is the same project on another branch, not somewhere else."""
-    common = _git_common_dir(a)
-    return common is not None and common == _git_common_dir(b)
 
 
 def _project_name_at(cwd: Path) -> str:
@@ -5722,7 +5784,10 @@ def cmd_drop(args):
     announced = read_state_json("announced.cr", None)
     announced_uri = str(announced.get("uri") or "") if isinstance(announced, dict) else ""
     entries = [e for e in read_state_json("deliverables", []) if isinstance(e, dict)]
-    labels = _project_labels({e.get("project", "") for e in entries})
+    # The row's own labels, which count projects the entries alone don't (the
+    # session's home, a closed issue's), so the form the row shows is accepted.
+    links = _read_links()
+    labels = _row_project_labels(_row_entries(links), links) or {}
     matched = [e for e in entries
                if target in (e.get("ref"), e.get("url"),
                              _qualify_deliverable(e, {}), _qualify_deliverable(e, labels))]
@@ -5863,14 +5928,20 @@ def _publish_anchor(cwd: Path) -> None:
     project_display = project or local_path
     write_state("anchor.cwd", str(cwd))
     write_state("anchor.project", project_display)
+    # STATUS-08: outside a repository the web button opens the group the clones
+    # below belong to. Found here, once, since the panel's head is polled.
+    group = _group_url_at(cwd)[0] if root is None else ""
+    if group:
+        write_state("anchor.group_url", group)
+    else:
+        remove_state("anchor.group_url")
     icon = _discover_icon_at(cwd)
     if icon:
         write_state("anchor.icon", icon)
     else:
         remove_state("anchor.icon")
     _publish_links(cwd)
-    _cli("uservar-batch", f"beacon_project={project_display}",
-         "beacon_task=", "beacon_location=")
+    _cli("uservar-batch", f"beacon_project={project_display}", "beacon_task=")
 
 
 # --- pane sizing for note overlay ---
@@ -6267,14 +6338,11 @@ def apply(state: dict):
 
     # BADGE-03: the user-var value carries its own separator so an empty task
     # collapses the slot without leaving a trailing separator on the badge. The
-    # middle dot mirrors the fleet dashboard's project · task separator. A wander
-    # (PROV-02a) swaps in " @ " — symmetric with " · " — so it reads
-    # "<home> @ <where> · <what>" rather than colliding a "· @" against a glued
-    # marker. Same swap-restore rule as the project above.
-    task_text = state.get("task_display", state["task"])
+    # middle dot mirrors the fleet dashboard's project · task separator. Same
+    # swap-restore rule as the project above.
+    task_text = state["task"]
     if task_text != prev.get("task") or (switched and task_text):
-        sep = " @ " if state.get("task_provider") == "wander" else " · "
-        _cli("uservar", "beacon_task", f"{sep}{task_text}" if task_text else "")
+        _cli("uservar", "beacon_task", f" · {task_text}" if task_text else "")
 
     # TITLE-05: the tab/window-title Name puts the task on a second line,
     # indented two spaces under the project. Same collapse-when-empty contract
@@ -6286,16 +6354,6 @@ def apply(state: dict):
     if nl_text != prev.get("task_nl") or ((switched or relead) and nl_text):
         marked = _title_markup(nl_text) if nl_text else ""
         _cli("uservar", "beacon_task_nl", f"\n{' ' * indent2}{marked}" if marked else "")
-
-    # PROV-02a: the location joins the project on line 1 — "beacon @ widget" —
-    # rather than the task line, where a bare " @ widget" has no antecedent to
-    # attach to. The badge keeps the combined single-line form above; this is
-    # the two-line surface saying the same thing with the break in the right
-    # place. Not folded into beacon_project, which the badge reads as the bare
-    # project name (BADGE-01).
-    location_text = f" @ {state['location']}" if state.get("location") else ""
-    if location_text != prev.get("location") or (switched and location_text):
-        _cli("uservar", "beacon_location", location_text)
 
     # TITLE-06: line 1 (tab label + single-line OS window title) leads with the
     # mode's glyph, or DEV_TITLE_LEAD when no mode is declared. This is what makes
@@ -6311,7 +6369,7 @@ def apply(state: dict):
     snapshot = {
         "project": state["project"], "project_provider": state["project_provider"],
         "task": task_text, "task_provider": state["task_provider"],
-        "task_nl": nl_text, "location": location_text,
+        "task_nl": nl_text,
         "mode": state["mode"], "note": state.get("note", ""),
         "activity": state["activity"],
         "planning": state.get("planning", False),
@@ -6328,77 +6386,16 @@ def apply(state: dict):
 
 def _resolve_for_display() -> dict:
     """Resolve the badge state the way the renderer paints it: against the
-    SessionStart anchor (BADGE-02), with the PROV-02a wander overlay. Shared by
-    render() (paints the badge) and cmd_show() (reports what the badge shows) so
-    `show` (CMD-01) can never diverge from the painted value (BADGE-12).
+    SessionStart anchor (BADGE-02). Shared by render() (paints the badge) and
+    cmd_show() (reports what the badge shows) so `show` (CMD-01) can never
+    diverge from the painted value (BADGE-12).
 
     BADGE-02: beacon_project follows the anchor (HOOK-08), not Claude's live
     subprocess cwd, so a mid-turn `cd` doesn't repaint the badge. No anchor (a
     session that never reached SessionStart, or an interactive CLI invocation)
     falls back to live cwd."""
     anchor = read_state("anchor.cwd")
-    anchor_cwd = Path(anchor).expanduser() if anchor else None
-    state = resolve(anchor_cwd)
-
-    # PROV-02a: when the session has wandered into a different project root than
-    # its anchor, surface the wandered project root in the task slot as a
-    # location, joined to the pinned home project by a " @ " separator at render
-    # (apply()) — "<home> @ <where> · <what>" — secondary spatial context. The
-    # project slot stays pinned to the anchor (BADGE-02). The task text after the
-    # location is the pinned label
-    # (an explicit override, which now includes a /rename) when one is set;
-    # without one, the task
-    # chain (PR title → branch) is re-resolved at the wandered cwd so the marker
-    # carries what's happening there. With neither, the marker stands alone —
-    # ai-title is skipped here as too weak to caption a wander. Gating on project root (not
-    # raw cwd) keeps subdirectory navigation within the anchored project from
-    # displacing the badge. The live cwd must resolve to a recognized project
-    # (a marker-bearing root, not find_project_root's bare-cwd fallback): a
-    # mktemp /tmp scratch dir the agent cd's into for ad-hoc work is not a
-    # project it has wandered into, so it carries no @marker.
-    #
-    # The marker is live "where the subprocess is right now" context, so it
-    # applies only while the session is actively working in the dev cycle. At
-    # rest — idle, blocked on a prompt — or in any declared mode, the tab shows
-    # the session's resting identity and the task re-resolves from the anchor.
-    # This is what removes a wander once the session comes home: the returning
-    # turn's Stop renders at rest (activity → idle) and drops the marker even if
-    # the last working render fired while the cwd was still away, and a session
-    # that blocks or ends mid-wander never freezes a stale @marker into its
-    # snapshot. The dev-cycle half of that used to come free: a mode won the
-    # merged field outright, so a moded session could never read `working`. Now that
-    # a mode and `working` coexist, the gate has to say so.
-    if (anchor_cwd is not None
-            and state["mode"] == DEV_MODE
-            and _color_state_for(state) == "working"):
-        live_cwd = Path.cwd()
-        live_root = _project_root(live_cwd)
-        # A linked worktree has its own project root, so a root comparison alone
-        # reads a sibling checkout as another project entirely — the shared git
-        # dir is what tells them apart from actually leaving. The git call is
-        # paid only once the roots already differ.
-        if (live_root is not None
-                and live_root != find_project_root(anchor_cwd)
-                and not _same_repository(live_cwd, anchor_cwd)):
-            if state["task_provider"] == "override":
-                wandered_task = state["task"]
-            else:
-                wandered_task, _ = chain([
-                    ("pr",     lambda: p_pr_title(live_cwd)),
-                    ("branch", lambda: p_branch(live_cwd)),
-                ])
-            # The " @ " separator is applied at render (apply()), marking the
-            # location as "at <where>". The two are kept apart here because the
-            # tab gives them different lines — the location joins the project on
-            # line 1, the task stays on line 2 — while the badge, being one
-            # line, recombines them as "<home> @ <where> · <what>".
-            state["location"] = live_root.name
-            state["task"] = wandered_task or ""
-            state["task_nl"] = state["task"]
-            state["task_display"] = _task_display(live_root.name, state["task"])
-            state["task_provider"] = "wander"
-
-    return state
+    return resolve(Path(anchor).expanduser() if anchor else None)
 
 
 def render():
@@ -6412,9 +6409,7 @@ def cmd_show(_args):
     state = _resolve_for_display()
     rows = []
     for field in ("project", "task"):
-        # The task row shows the single-line form, so a wander reports where it
-        # is as well as what it's doing — the two lines are a tab concern.
-        value = state.get("task_display", state["task"]) if field == "task" else state[field]
+        value = state[field]
         provider = state[f"{field}_provider"]
         if value and provider:
             rows.append((field, value, provider))
@@ -6525,6 +6520,10 @@ def _disengage() -> None:
     # the next Notification re-asserts both.
     remove_state("pending-attention")
     remove_state("review")
+    # A caller's badge (BADGE-16) is literal text the format carries, so the
+    # blanked vars below don't erase it: the format itself goes back to what
+    # BADGE-15 says.
+    caller_badge = bool(read_badge().get("text"))
     remove_state("badge")
     if read_activity() in ("blocked", "error"):
         remove_state("activity")
@@ -6536,6 +6535,8 @@ def _disengage() -> None:
     remove_state("resolved")
     remove_state("tty")
     _cli("clear")
+    if caller_badge:
+        _cli("badge-format", _badge_format_for({}, _badge_enabled()))
     # Hand the name back to the interactive template (TITLE-04) *before* blanking
     # the badge user vars. Order is load-bearing: the vars are
     # everything TITLE_FORMAT interpolates, so a pane left on the managed template
@@ -6549,7 +6550,6 @@ def _disengage() -> None:
     _cli("uservar", "beacon_project", "")
     _cli("uservar", "beacon_task", "")
     _cli("uservar", "beacon_task_nl", "")
-    _cli("uservar", "beacon_location", "")
     _cli("uservar", "beacon_title_prefix", "")
 
 
@@ -6932,13 +6932,15 @@ def _clear_cc_signals() -> None:
 
 
 def cmd_reset(_args):
+    """CMD-06: unpaint the pane as `clear` does (BADGE-14), then delete every
+    state file the session has, which `clear` keeps."""
+    _disengage()
     sh = session_hash()
     for p in STATE_DIR.glob(f"{sh}.*"):
         try:
             p.unlink()
-        except OSError:
-            pass
-    _cli("clear")
+        except OSError as exc:
+            log_error("reset", f"{p.name}: {type(exc).__name__}: {exc}")
 
 
 def cmd_render(_args):
@@ -7476,7 +7478,7 @@ def _status_panel_head() -> dict:
     # to open, and a link to one is a 404.
     tracked = state in ("clean", "diverged")
     head.update(branch=branch or None, branch_sync=indicator, branch_slot=slot or None,
-                forge=_forge_name(remote),
+                forge=_forge_name(remote or read_state("anchor.group_url") or ""),
                 branch_url=(_branch_url(Path(anchor), branch, remote)[0] or None) if tracked else None)
     return head
 
@@ -8552,6 +8554,9 @@ _DOCTOR_ADVICE = {
     "config.tab.look": f"`tab.look` in {_config_file()} is neither "
                        f"{' nor '.join(TAB_LOOKS)}, so tabs paint the {DEFAULT_TAB_LOOK} look. "
                        f"`beacon config tab.look {DEFAULT_TAB_LOOK}` rewrites it.",
+    "config.focus_origins": f"`focus_origins` in {_config_file()} isn't a list of origins, "
+                            "so serve allows only its built-in ones. `beacon config origins` "
+                            "lists them, and `beacon config origins add <origin>` rewrites it.",
     "serve.origin": "serve refused the origin above, so a dashboard on it reads as a "
                     "dead feed. If it is yours, add it to the `focus_origins` list in "
                     f"{_config_file()} and restart serve: the allowlist is read at "
@@ -8634,7 +8639,7 @@ def _iterm_prefs() -> dict | None:
         return None
     if r.returncode != 0:
         log_error("doctor.iterm-prefs", (r.stderr or b"").decode(errors="replace").strip(),
-                  exit=r.returncode)
+                  exit_code=r.returncode)
         return None
     try:
         return plistlib.loads(r.stdout)
@@ -8850,9 +8855,12 @@ def cmd_doctor(args):
 
     checks = _doctor_checks()
 
+    failed = [c for c in checks if c["status"] == _DOCTOR_BAD]
     if args.json:
         print(json.dumps({"checks": checks, "errors": entries,
                           "log": str(ERRORS_LOG)}, indent=2))
+        if failed or entries:
+            sys.exit(1)
         return
 
     section = None
@@ -8886,7 +8894,6 @@ def cmd_doctor(args):
                                     initial_indent="      → ",
                                     subsequent_indent="        "))
 
-    failed = [c for c in checks if c["status"] == _DOCTOR_BAD]
     print()
     if failed or entries:
         sys.exit(1)
@@ -9270,6 +9277,10 @@ def cmd_hook(args):
         # design.
         if source not in CONTINUING_SESSION_SOURCES:
             _wipe_session_for_fresh_start()
+            # The wipe clears the previous tenant's mode, and this payload's
+            # is the new session's first observation of it (PERM-01).
+            if permission_mode:
+                write_state("permission_mode", permission_mode)
         _record_focus_handle()
         _record_pane_tty()
         anchored = read_state("anchor.cwd") if source in MID_SESSION_START_SOURCES else ""
@@ -9295,16 +9306,20 @@ def cmd_hook(args):
         # surfacing the raw tag as the latest turn. The status flip below still
         # runs: the session is resuming work.
         synthetic = bool(SYNTHETIC_PROMPT_RE.match(prompt_text))
+        fresh = bool(prompt_text and FRESH_START_RE.match(prompt_text))
+        if fresh:
+            # In-session commands like /recipe re-bootstrap context; treat them
+            # like SessionStart non-resume and drop stale signals before the
+            # prompt lands, so the prompt itself and this payload's permission
+            # mode are the first things the fresh session records.
+            _wipe_session_for_fresh_start()
+            if permission_mode:
+                write_state("permission_mode", permission_mode)
         if not synthetic:
             if not read_state("latest_turn"):
                 write_state("first_prompt", _prompt_digest(prompt_text))
             _write_latest_turn("human", prompt_text)
-        if prompt_text and FRESH_START_RE.match(prompt_text):
-            # In-session commands like /recipe re-bootstrap context; treat them
-            # like SessionStart non-resume and drop stale signals before the
-            # prompt lands.
-            _wipe_session_for_fresh_start()
-        elif not synthetic and read_mode()[0] in AUTO_RESUME_MODES:
+        if not synthetic and read_mode()[0] in AUTO_RESUME_MODES:
             # STATE-04 auto-resume: a returning prompt leaves `pause`,
             # dropping the note with the mode. The other modes are deliberate
             # declarations that persist until explicitly left. A background

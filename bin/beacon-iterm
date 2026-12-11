@@ -439,11 +439,17 @@ RECOMMENDED_LAYOUT = (
             "too faint to find",
      "where": "Advanced → Tabs"},
     # With any tab colored, the selected label is drawn pure white and the rest
-    # white at this alpha (PSMYosemiteTabStyle textColorForCell). Claude Code's
-    # colored task line is drawn apart from it and keeps its color.
-    {"key": "ColoredUnselectedTabTextProminence", "want": "0.3", "type": "float",
-     "label": "Dimmer unselected tab labels",
-     "why": "leaves the selected tab's white label the brightest in the strip",
+    # white at this alpha (PSMYosemiteTabStyle textColorForCell, which Minimal and
+    # Compact share). 3.0.x wrote 0.3, which fades an unselected project name to
+    # about 2:1 against its fill; iTerm2's own 0.5 keeps it near 3:1, and the
+    # selected tab still leads in full white. Only that 0.3 reads as drift, and
+    # the write removes it rather than restating iTerm2's default.
+    {"key": "ColoredUnselectedTabTextProminence", "type": "float",
+     "retire": "0.3", "want": "iTerm2's default",
+     "label": "Unselected tab labels readable",
+     "why": "beacon 3.0 dimmed them to 0.3, which fades the tabs you aren't on "
+            "into their fill; iTerm2's default keeps them readable while the "
+            "selected tab still leads in full white",
      "where": "Advanced → Tabs"},
     {"key": "TabsHaveCloseButton", "want": "0", "type": "bool",
      "label": "No close button on a tab",
@@ -488,8 +494,8 @@ RECOMMENDED_LAYOUT = (
 
 def _read_default(key: str) -> str | None:
     """An app-wide iTerm2 preference value, or None when unset (its effective
-    value is then iTerm2's built-in default, which for every recommended key
-    differs from the wanted value — so unset always reads as drift)."""
+    value is then iTerm2's built-in default, which for every key with a `want`
+    differs from it, so unset reads as drift; a `retire` row reads it as aligned)."""
     import subprocess
 
     try:
@@ -529,8 +535,10 @@ _REGULAR_TAB_STYLE = {
     "where": "Appearance → General → Theme",
 }
 _STYLE_SPECS = {"compact": _COMPACT_TAB_STYLE, "regular": _REGULAR_TAB_STYLE}
+# Read by PSMMinimalTabStyle alone (iTerm2's iTermTheme.m draws Compact, and
+# Regular off macOS 26, with PSMYosemiteTabStyle; Regular on 26 with Tahoe).
 _MINIMAL_ONLY_KEYS = {"CompactMinimalTabBarHeight", "MinimalSelectedTabUnderlineProminence",
-                      "MinimalTabStyleOutlineStrength", "ColoredUnselectedTabTextProminence"}
+                      "MinimalTabStyleOutlineStrength"}
 # The per-pane title bar (CLI-18c), which carries the pane's close button. These
 # rows stand in for the ShowPaneTitles row; iTerm2 reads the second only while
 # the first is on, so the off case audits nothing beyond ShowPaneTitles.
@@ -706,6 +714,17 @@ def _apply_layout(specs, relaunch: bool = True) -> None:
         # stored and so replace its stock bindings with nothing.
         if s["type"] == "keymap" and _aligned(s, _current(s)):
             print(f"  unchanged: {s['key']} holds no beacon binding on {s['entry']}")
+            continue
+        if s.get("retire") and s["type"] != "keymap":
+            # A retired value goes back to iTerm2's own default, which only a
+            # delete hands back; there is nothing to delete once it's gone.
+            if _aligned(s, _current(s)):
+                print(f"  unchanged: {s['key']} no longer holds {s['retire']}")
+                continue
+            r = subprocess.run(["defaults", "delete", "com.googlecode.iterm2", s["key"]],
+                               capture_output=True, text=True, timeout=10)
+            ok = "removed" if r.returncode == 0 else f"FAILED: {r.stderr.strip()}"
+            print(f"  {ok}: {s['key']} (now {s['want']})")
             continue
         keymap = _global_key_map() if s["type"] == "keymap" else None
         r = subprocess.run(["defaults", "write", "com.googlecode.iterm2",

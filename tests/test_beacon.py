@@ -564,6 +564,30 @@ class CallerBadge(BeaconTest):
         self.beacon._disengage()
         self.assertEqual(self.beacon.read_badge(), {})
 
+    def test_disengage_takes_its_text_off_the_pane(self):
+        # The text is the format itself, not a var, so blanking the vars left
+        # it painted on a pane beacon no longer manages.
+        self._badge("rig")
+        with mock.patch.object(self.beacon, "_badge_enabled", return_value=False):
+            self.beacon._disengage()
+        self.assertIn(("badge-format", ""), self.cli_calls)
+
+    def test_disengage_leaves_an_unset_badge_alone(self):
+        self.beacon._disengage()
+        self.assertFalse([c for c in self.cli_calls if c[0] == "badge-format"])
+
+
+class Reset(BeaconTest):
+    """CMD-06: reset clears every surface `clear` does, then every state file."""
+
+    def test_it_unpaints_the_pane_and_deletes_the_state(self):
+        self.beacon.write_state("override.task", "x")
+        self.beacon.write_state("latest_turn", "{}")
+        self.beacon.cmd_reset(None)
+        self.assertEqual(list(self.beacon.STATE_DIR.glob(f"{self.beacon.session_hash()}.*")), [])
+        self.assertIn(("uservar", "beacon_project", ""), self.cli_calls)
+        self.assertIn(("clear",), self.cli_calls)
+
 
 class RetroMode(BeaconTest):
     """RENDER-05 / STATE-08: retro is a mode that leaves the pane alone, set via
@@ -961,6 +985,15 @@ class ConfigCommand(BeaconTest):
         self._run("origins", "remove", "https://dash.example.com")
         self.assertEqual(self._saved()["focus_origins"], [])
 
+    def test_a_malformed_origin_list_falls_back_to_the_built_ins(self):
+        # WIP-18: serve reads this at startup, so a value it can't iterate
+        # stopped the server instead of degrading.
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_text(json.dumps({"focus_origins": 5}))
+        self.assertEqual(self.beacon._allowed_origins(),
+                         set(self.beacon.BROWSER_ORIGIN_ALLOWLIST))
+        self.assertEqual(self.beacon.read_error_log()[-1]["op"], "config.focus_origins")
+
     def test_an_origin_with_a_path_is_refused(self):
         # A browser's Origin header never carries a path, so a stored one would
         # match nothing.
@@ -1124,6 +1157,27 @@ class PlanModeAwareness(BeaconTest):
         with mock.patch.object(sys, "stdin", io.StringIO(json.dumps({}))):
             self.beacon.cmd_hook(args)
         self.assertTrue(self.beacon.read_planning())
+
+    def test_a_fresh_start_keeps_the_mode_its_own_payload_carries(self):
+        # The fresh-start wipe clears the previous tenant's mode; it ran after
+        # this hook recorded its own, so a session started in plan mode read as
+        # not planning until its next hook.
+        args = mock.Mock(event="SessionStart")
+        payload = {"permission_mode": "plan", "source": "startup", "cwd": "/work/acme/widget"}
+        with mock.patch.object(self.beacon, "_publish_anchor"), \
+             mock.patch.object(self.beacon, "_sweep_stale_state"), \
+             mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))):
+            self.beacon.cmd_hook(args)
+        self.assertTrue(self.beacon.read_planning())
+
+    def test_a_fresh_start_command_keeps_its_own_prompt_and_mode(self):
+        args = mock.Mock(event="UserPromptSubmit")
+        prompt = f"/{self.beacon.FRESH_START_COMMANDS[0]} new-feature"
+        payload = {"permission_mode": "plan", "prompt": prompt}
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))):
+            self.beacon.cmd_hook(args)
+        self.assertTrue(self.beacon.read_planning())
+        self.assertIn(prompt, self.beacon.read_state("latest_turn") or "")
 
     def test_the_other_permission_modes_are_not_planning(self):
         for mode in ("default", "acceptEdits", "auto"):
@@ -2662,6 +2716,84 @@ class TheStatusPanelDrawsThisSession(BeaconTest):
         self.assertIsNone(head["branch_url"])
 
 
+class GroupPage(BeaconTest):
+    """STATUS-08: outside a repository the web button opens the group the
+    clones below belong to, read from their origins, as `git web` does."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def _clone(self, rel, origin):
+        git = self.root / rel / ".git"
+        git.mkdir(parents=True)
+        (git / "config").write_text(
+            '[core]\n\tbare = false\n[remote "origin"]\n'
+            f'\turl = {origin}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n')
+
+    def test_every_remote_form_maps_to_its_page(self):
+        page = self.beacon._web_url_for_remote
+        self.assertEqual(page("git@gitlab.com:acme/widgets.git"), "https://gitlab.com/acme/widgets")
+        self.assertEqual(page("ssh://git@gitlab.com:2222/acme/widgets.git"),
+                         "https://gitlab.com/acme/widgets")
+        self.assertEqual(page("https://u@git.corp:8443/acme/widgets/"),
+                         "https://git.corp:8443/acme/widgets")
+        self.assertEqual(page("/srv/git/widgets.git"), "")
+
+    def test_the_clones_name_their_group(self):
+        # A child that isn't a clone counts through the first clone inside it,
+        # so a subgroup's project names the same group.
+        self._clone("g/a", "git@gitlab.com:acme/tools/a.git")
+        self._clone("g/b", "https://gitlab.com/acme/tools/b.git")
+        self._clone("g/sub/c", "git@gitlab.com:acme/tools/sub/c.git")
+        url, _ = self.beacon._group_url_at(self.root / "g")
+        self.assertEqual(url, "https://gitlab.com/acme/tools")
+
+    def test_the_directory_name_breaks_a_tie(self):
+        self._clone("tools/a", "git@gitlab.com:acme/tools/a.git")
+        self._clone("tools/b", "git@github.com:someone/b.git")
+        url, _ = self.beacon._group_url_at(self.root / "tools")
+        self.assertEqual(url, "https://gitlab.com/acme/tools")
+
+    def test_disagreeing_clones_name_no_group(self):
+        self._clone("mix/a", "git@github.com:one/a.git")
+        self._clone("mix/b", "git@github.com:two/b.git")
+        url, ranked = self.beacon._group_url_at(self.root / "mix")
+        self.assertEqual(url, "")
+        self.assertEqual([u for u, _ in ranked], ["https://github.com/one", "https://github.com/two"])
+
+    def _open_url(self, target):
+        opened = []
+        with mock.patch.object(self.beacon, "_button_cmd", return_value=""), \
+             mock.patch.object(self.beacon, "_git_remote_url_normalized", return_value=""), \
+             mock.patch.object(self.beacon.subprocess, "run",
+                               side_effect=lambda a, **k: opened.append(a) or types.SimpleNamespace(
+                                   returncode=0, stderr=b"")), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.beacon.cmd_open_url(self.beacon.argparse.Namespace(dir=str(target)))
+        return opened
+
+    def test_the_button_opens_the_group(self):
+        self._clone("g/a", "git@gitlab.com:acme/tools/a.git")
+        self.assertEqual(self._open_url(self.root / "g"), [["open", "https://gitlab.com/acme/tools"]])
+
+    def test_the_button_lists_the_groups_it_could_not_choose_between(self):
+        self._clone("mix/a", "git@github.com:one/a.git")
+        self._clone("mix/b", "git@github.com:two/b.git")
+        with self.assertRaises(SystemExit) as ctx:
+            self._open_url(self.root / "mix")
+        self.assertIn("https://github.com/one (1)", str(ctx.exception.code))
+
+    def test_the_head_offers_the_button_for_a_group(self):
+        self.beacon.write_state("anchor.cwd", str(self.root))
+        self.beacon.write_state("anchor.group_url", "https://gitlab.com/acme/tools")
+        with mock.patch.object(self.beacon, "_detect_branch_info", return_value=("", "", "", "")), \
+             mock.patch.object(self.beacon, "_git_remote_url_normalized", return_value=""):
+            head = self.beacon._status_panel_head()
+        self.assertEqual(head["forge"], "gitlab")
+
+
 class ProfileBindsNoKeys(unittest.TestCase):
     """FOCUS-07 (retired): the beacon profile carries no Keyboard Map, so a
     beacon pane keeps the parent profile's own key bindings, and a profile an
@@ -3922,6 +4054,16 @@ class DropDeliverable(BeaconTest):
         self._drop("otherproj#9")
         self.assertEqual(self._refs(), [])
 
+    def test_a_ref_led_by_more_of_its_path_names_the_same_entry(self):
+        # The row counts the session's own project too: a home sharing the
+        # entry's last segment leads it with more of its path, and that
+        # longer form is the one on screen.
+        self.beacon.write_state("resolved.project_id", "gl:dotnet/ci")
+        self._touch("!3", "https://gitlab.com/enterpriseservices/ci/-/merge_requests/3",
+                    project="gl:enterpriseservices/ci")
+        self._drop("enterpriseservices/ci!3")
+        self.assertEqual(self._refs(), [])
+
     def test_a_dropped_entry_does_not_come_back(self):
         # The route is re-read every publish; without remembering the removal
         # the entry returns on the next turn and drop reads as broken.
@@ -4612,8 +4754,8 @@ class ANestedSessionDoesNotTakeThePane(BeaconTest):
         chips = mock.patch.object(self.beacon, "_publish_links")
         chips.start()
         self.addCleanup(chips.stop)
-        # Real directories: the wander check (HOOK-08c) shells to git against
-        # the anchor cwd, and a path that does not exist raises there.
+        # Real directories: the anchor cwd is resolved through git, and a path
+        # that does not exist raises there.
         self.host_cwd = self.data_dir / "host"
         self.guest_cwd = self.data_dir / "guest"
         self.other_cwd = self.data_dir / "other"
@@ -5029,285 +5171,37 @@ class SessionEndDisengages(BeaconTest):
         self.assertFalse(self._engaged(), "An end with no reason must disengage")
 
 
-class BadgePinnedToAnchorOnWander(BeaconTest):
-    """BADGE-02 / PROV-02a: the badge project follows the SessionStart anchor,
-    not Claude's live subprocess cwd. When the agent cd's into a different
-    project root mid-turn the project stays pinned, and an @<wandered-project>
-    marker surfaces in the task slot as secondary spatial context. The landmine
-    this guards
-    against: render() re-resolving project from `Path.cwd()` so a mid-turn `cd`
-    repaints the badge with the wandered directory."""
+class BadgePinnedToAnchor(BeaconTest):
+    """BADGE-02: the badge project follows the SessionStart anchor, not Claude's
+    live subprocess cwd. The landmine this guards against: render()
+    re-resolving project from `Path.cwd()` so a mid-turn `cd` repaints the
+    badge with another directory."""
 
     def setUp(self):
         super().setUp()
-        # A wander is only recognized when the live cwd resolves to a
-        # marker-bearing project root under $HOME (PROV-02a). Mock $HOME to a
-        # temp root and create both the anchor and the wandered-into project as
-        # real .git repos beneath it, so _project_root finds their markers.
         self._home = tempfile.TemporaryDirectory()
         home = Path(self._home.name).resolve()
         self.addCleanup(self._home.cleanup)
         home_patcher = mock.patch.dict(os.environ, {"HOME": str(home)})
         home_patcher.start()
         self.addCleanup(home_patcher.stop)
-
         self.anchor_dir = home / "acme-widget"
         self.live_dir = home / "other-project"
         for d in (self.anchor_dir, self.live_dir):
             (d / ".git").mkdir(parents=True)
         self.beacon.write_state("anchor.cwd", str(self.anchor_dir))
-        # The @marker is live "where the subprocess is" context, applied only
-        # while the session is actively working (busy). These tests exercise the
-        # wander overlay, so put the session in the working state.
         self.beacon.write_state("activity", "working")
 
-    def _chdir(self, path: Path):
+    def test_a_mid_turn_cd_leaves_the_tab_on_the_anchor(self):
         prev = os.getcwd()
-        os.chdir(path)
+        os.chdir(self.live_dir)
         self.addCleanup(os.chdir, prev)
-
-    def test_wander_pins_project_and_surfaces_live_cwd_in_task(self):
-        self._chdir(self.live_dir)
-        self.beacon.render()
-
-        self.assertEqual(
-            _uservar_emits(self.cli_calls, "beacon_project"),
-            [("uservar", "beacon_project", "acme/widget")],
-            "Project must stay pinned to the anchor when the agent wanders",
-        )
-        # No override and the live tmp dir is not a git repo, so the location
-        # stands alone, joined by the " @ " separator: "<home> @ <where>".
-        self.assertEqual(
-            _uservar_emits(self.cli_calls, "beacon_task"),
-            [("uservar", "beacon_task", f" @ {self.live_dir.name}")],
-            "Wandered location must surface in the task slot after the ' @ ' separator",
-        )
-
-    def test_no_wander_keeps_normal_task(self):
-        self._chdir(self.anchor_dir)
-        self.beacon.render()
-        # anchor root == live root: task resolves normally (nothing here — the
-        # tmp dir is not a git repo), so the slot is never the wander path.
-        self.assertEqual(
-            _uservar_emits(self.cli_calls, "beacon_task"), [],
-            "No wander: the task slot must not show a cwd path",
-        )
-
-    def test_task_override_survives_wander_behind_marker(self):
-        self.beacon.write_state("override.task", "my-task")
-        self._chdir(self.live_dir)
-        self.beacon.render()
-        self.assertEqual(
-            _uservar_emits(self.cli_calls, "beacon_task"),
-            [("uservar", "beacon_task", f" @ {self.live_dir.name} · my-task")],
-            "An override must survive a wander as the task behind the ' · ' after the location",
-        )
-
-    def test_the_location_joins_the_project_on_line_one(self):
-        # The badge is opt-in (BADGE-15), so on a default install the two-line
-        # tab label is the only surface a wander has. The location belongs on
-        # line 1 with the project it qualifies: on line 2 a bare " @ other" has
-        # no antecedent, since the project it attaches to is on the line above.
-        self._chdir(self.live_dir)
-        self.beacon.render()
-        self.assertEqual(
-            _uservar_emits(self.cli_calls, "beacon_location"),
-            [("uservar", "beacon_location", f" @ {self.live_dir.name}")],
-            "Line 1 must carry the wandered location",
-        )
-
-    def test_line_one_keeps_the_project_pinned_beside_it(self):
-        # BADGE-02: the location is added to the identity, never substituted for
-        # it — the tab reads "<home> @ <where>", so the session still says which
-        # project it belongs to.
-        self._chdir(self.live_dir)
         self.beacon.render()
         self.assertEqual(
             _uservar_emits(self.cli_calls, "beacon_project"),
-            [("uservar", "beacon_project", "acme/widget")],
-            "The project slot must stay the anchor's, unqualified",
-        )
-
-    def test_the_task_line_never_carries_the_location(self):
-        self.beacon.write_state("override.task", "my-task")
-        self._chdir(self.live_dir)
-        self.beacon.render()
-        self.assertEqual(
-            _uservar_emits(self.cli_calls, "beacon_task_nl"),
-            [("uservar", "beacon_task_nl", "\n  my-task")],
-            "Line 2 is the unit of work; the location is line 1's",
-        )
-
-    def test_the_title_format_interpolates_the_location(self):
-        # A var the template never reads would paint nothing at all.
-        self.assertIn("beacon_location", self.beacon.TITLE_FORMAT)
-        self.assertNotIn("beacon_location", self.beacon.BADGE_FORMAT,
-                         "The badge is one line and recombines via beacon_task")
-
-    def test_scratch_tmp_dir_is_not_a_wander(self):
-        # PROV-02a: agents routinely cd into a uniquified scratch dir (a mktemp
-        # path under /tmp or $TMPDIR) for ad-hoc work. It has no project marker
-        # and lives outside $HOME, so _project_root returns None and no @marker
-        # paints — the badge must not churn to @<random-tmp-name>.
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self._chdir(Path(scratch.name).resolve())
-        self.beacon.render()
-        self.assertEqual(
-            _uservar_emits(self.cli_calls, "beacon_task"), [],
-            "A scratch tmp dir must not trigger the wander @marker",
-        )
-
-    def test_subdirectory_of_anchor_is_not_a_wander(self):
-        # PROV-02a gates on project *root*: navigating into a subdirectory of the
-        # anchored project resolves to the same root, so no wander overlay fires.
-        # _project_root's own marker walk only runs under $HOME, so mock it to a
-        # fixed root for both operands (find_project_root delegates to it) — the
-        # contract under test is the root comparison in the gate, not the marker
-        # walk's home boundary.
-        with mock.patch.object(self.beacon, "_project_root",
-                               side_effect=lambda p: Path("/proj/root")):
-            self.beacon.render()
-        self.assertEqual(
-            _uservar_emits(self.cli_calls, "beacon_task"), [],
-            "Same project root (subdirectory nav) must not trigger the wander task",
-        )
-
-    def test_show_and_badge_share_wander_resolution(self):
-        # CMD-01 / BADGE-12: `show` must report what the badge paints. Both go
-        # through _resolve_for_display, so a wander reflects identically in both
-        # — the badge project stays pinned, and the single-line form carries the
-        # location (the " @ " separator is applied at render, apply()).
-        self._chdir(self.live_dir)
-        state = self.beacon._resolve_for_display()
-        self.assertEqual(state["project"], "acme/widget")
-        self.assertEqual(state["task_provider"], "wander")
-        self.assertEqual(state["task_display"], self.live_dir.name)
-        # The location rides apart from the task because the tab gives them
-        # different lines; with nothing pinned there is no task at all.
-        self.assertEqual(state["location"], self.live_dir.name)
-        self.assertEqual(state["task"], "")
-
-    def test_wander_clears_at_rest(self):
-        # PROV-02a: the marker is live working-state context. At rest (idle here,
-        # but the same holds for blocked / paused) the task re-resolves from the
-        # anchor and the marker is dropped — even though the live cwd is still
-        # away. This is what removes the marker once a session comes home: the
-        # returning turn's Stop renders at rest and clears it.
-        self.beacon.write_state("activity", "idle")
-        self._chdir(self.live_dir)
-        state = self.beacon._resolve_for_display()
-        self.assertNotEqual(
-            state["task_provider"], "wander",
-            "A session at rest must not carry the @marker, even while away",
-        )
-
-    def test_blocked_wander_does_not_freeze_marker(self):
-        # The frozen-phantom case: a session that blocks on a prompt while away
-        # must not persist an @marker into its snapshot (the sessions view reads it).
-        self.beacon.write_state("pending-attention", "permission")
-        self._chdir(self.live_dir)
-        state = self.beacon._resolve_for_display()
-        self.assertNotEqual(state["task_provider"], "wander")
-
-    def test_paused_wander_does_not_freeze_marker(self):
-        # `paused` is a distinct precedence branch in _logical_state_for (it
-        # short-circuits above pending_attention), reachable only via
-        # override.status — so it needs its own assertion that the busy-gate
-        # drops the marker, not just the idle/blocked cases above.
-        self.beacon.write_mode("pause")
-        self._chdir(self.live_dir)
-        state = self.beacon._resolve_for_display()
-        self.assertNotEqual(
-            state["task_provider"], "wander",
-            "A paused session must not carry the @marker, even while away",
-        )
-
-
-class LinkedWorktreeIsNotAWander(BeaconTest):
-    """PROV-02a: a linked worktree is the same project on another branch. It
-    has its own project root, so a root comparison alone reads a sibling
-    checkout as somewhere else entirely and paints the tab with the worktree's
-    directory name — which for a tool-generated tree is an opaque id sitting
-    where the unit of work belongs."""
-
-    def setUp(self):
-        super().setUp()
-        self._home = tempfile.TemporaryDirectory()
-        home = Path(self._home.name).resolve()
-        self.addCleanup(self._home.cleanup)
-        patcher = mock.patch.dict(os.environ, {"HOME": str(home)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-        self.repo = home / "widgets"
-        self.worktree = home / "widgets-9f2c1ab"
-        self.unrelated = home / "unrelated"
-        self._make_repo(self.repo, "git@github.com:acme/widgets.git")
-        self._git("worktree", "add", "-q", "-b", "feature-x",
-                  str(self.worktree), cwd=self.repo)
-        self._make_repo(self.unrelated, "git@github.com:acme/unrelated.git")
-
-        self.beacon.write_state("anchor.cwd", str(self.repo))
-        self.beacon.write_state("activity", "working")
-
-    @staticmethod
-    def _git(*args, cwd):
-        subprocess.run(["git", *args], cwd=cwd, check=True,
-                       capture_output=True, text=True)
-
-    def _make_repo(self, path: Path, origin: str):
-        path.mkdir(parents=True)
-        self._git("init", "-q", "-b", "main", cwd=path)
-        self._git("config", "user.email", "t@t.test", cwd=path)
-        self._git("config", "user.name", "Test", cwd=path)
-        self._git("config", "commit.gpgsign", "false", cwd=path)
-        self._git("remote", "add", "origin", origin, cwd=path)
-        (path / "f.txt").write_text("hi\n")
-        self._git("add", "-A", cwd=path)
-        self._git("commit", "-qm", "init", cwd=path)
-
-    def _chdir(self, path: Path):
-        prev = os.getcwd()
-        os.chdir(path)
-        self.addCleanup(os.chdir, prev)
-
-    def test_a_worktree_of_the_anchor_repo_paints_no_marker(self):
-        self._chdir(self.worktree)
-        self.beacon.render()
-        emitted = _uservar_emits(self.cli_calls, "beacon_task")
-        self.assertFalse(
-            any("@" in call[2] for call in emitted),
-            f"A sibling worktree must not read as a wander: {emitted}",
-        )
-
-    def test_the_worktree_directory_name_never_reaches_the_tab(self):
-        self._chdir(self.worktree)
-        self.beacon.render()
-        for call in _uservar_emits(self.cli_calls, "beacon_task_nl"):
-            self.assertNotIn(self.worktree.name, call[2],
-                             "The generated worktree name must not caption the tab")
-
-    def test_a_genuinely_different_repo_still_wanders(self):
-        self._chdir(self.unrelated)
-        self.beacon.render()
-        self.assertEqual(
-            _uservar_emits(self.cli_calls, "beacon_task"),
-            [("uservar", "beacon_task", f" @ {self.unrelated.name}")],
-            "Leaving the repository entirely is still a wander",
-        )
-
-    def test_same_repository_sees_through_the_worktree(self):
-        self.assertTrue(self.beacon._same_repository(self.repo, self.worktree))
-        self.assertFalse(self.beacon._same_repository(self.repo, self.unrelated))
-
-    def test_same_repository_is_false_outside_a_repo(self):
-        # A non-git directory has no shared git dir to match on, so it can never
-        # be mistaken for the anchor's repository.
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.assertFalse(
-            self.beacon._same_repository(self.repo, Path(scratch.name).resolve()))
+            [("uservar", "beacon_project", "acme/widget")])
+        self.assertEqual(_uservar_emits(self.cli_calls, "beacon_task"), [],
+                         "the directory the agent moved into reaches no label")
 
 
 class EmptyItermIdIsolatesSessions(BeaconTest):
@@ -7906,6 +7800,22 @@ class StateFilePermissions(BeaconTest):
             ["a private turn"])
 
 
+class CompressedExportToStdout(BeaconTest):
+    """DUMP-02: `--compress` gzips the dump wherever it goes, stdout included."""
+
+    def test_stdout_gets_gzip(self):
+        self.beacon.write_state("latest_turn_full", "a private turn")
+        raw = io.BytesIO()
+        out = types.SimpleNamespace(buffer=raw, write=lambda _: None)
+        with mock.patch.object(self.beacon.sys, "stdout", out):
+            self.beacon.cmd_export(self.beacon.argparse.Namespace(
+                out_file=None, compress=True))
+        payload = json.loads(gzip.decompress(raw.getvalue()))
+        self.assertEqual(
+            [rec["fields"]["latest_turn_full"] for rec in payload["sessions"]],
+            ["a private turn"])
+
+
 class BinaryWritesSurviveTheOpener(BeaconTest):
     """`_open_private` hands `os.fdopen` a raw descriptor, and on Windows a raw
     descriptor defaults to the CRT's text mode — which would translate newlines
@@ -8517,9 +8427,11 @@ class ConfigureLayoutAudit(unittest.TestCase):
         layout = {s["key"]: s for s in self.iterm._recommended_layout("compact")}
         self.assertEqual(layout["TabStyleWithAutomaticOption"]["want"], "6")
         self.assertNotIn("CompactMinimalTabBarHeight", layout)
-        for key in ("MinimalSelectedTabUnderlineProminence", "MinimalTabStyleOutlineStrength",
-                    "ColoredUnselectedTabTextProminence"):
-            self.assertNotIn(key, layout, "tuned on Minimal only")
+        for key in ("MinimalSelectedTabUnderlineProminence", "MinimalTabStyleOutlineStrength"):
+            self.assertNotIn(key, layout, "read by Minimal only")
+        # Compact's tab style reads the label alpha too, so a 0.3 beacon wrote
+        # there is drift to take back.
+        self.assertIn("ColoredUnselectedTabTextProminence", layout)
         self.assertEqual(self.iterm._recommended_layout("minimal"), self.iterm.RECOMMENDED_LAYOUT)
         regular = {s["key"]: s for s in self.iterm._recommended_layout("regular")}
         self.assertEqual(regular["TabStyleWithAutomaticOption"]["want"], "4")
@@ -8531,7 +8443,28 @@ class ConfigureLayoutAudit(unittest.TestCase):
         # Every tab in a state shares its fill, so the selected one is found by
         # the outline and its white label.
         self.assertEqual(self._spec("MinimalTabStyleOutlineStrength")["want"], "0.8")
-        self.assertEqual(self._spec("ColoredUnselectedTabTextProminence")["want"], "0.3")
+
+    def test_unselected_labels_are_left_at_iterms_default(self):
+        # 3.0.x dimmed them to 0.3, which faded the tabs the user isn't on into
+        # their fill. Only that value is drift; anything else is the user's.
+        spec = self._spec("ColoredUnselectedTabTextProminence")
+        self.assertFalse(self.iterm._aligned(spec, "0.3"))
+        for current in (None, "0.5", "0.7"):
+            self.assertTrue(self.iterm._aligned(spec, current))
+
+    def test_a_retired_value_is_deleted_not_overwritten(self):
+        spec = self._spec("ColoredUnselectedTabTextProminence")
+        calls = []
+
+        def fake_run(cmd, *a, **k):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout="0.3\n", stderr="")
+        with mock.patch("subprocess.run", side_effect=fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.iterm._apply_layout([spec], relaunch=False)
+        self.assertIn(["defaults", "delete", "com.googlecode.iterm2",
+                       "ColoredUnselectedTabTextProminence"], calls)
+        self.assertFalse([c for c in calls if c[:2] == ["defaults", "write"]])
 
     def _spec(self, key):
         for s in self.iterm.RECOMMENDED_LAYOUT:
@@ -9226,14 +9159,27 @@ class Doctor(unittest.TestCase):
 
     def test_json_carries_checks_and_errors(self):
         self.beacon.log_error("cli.render", "boom")
-        args = types.SimpleNamespace(since="7d", json=True)
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            self.beacon.cmd_doctor(args)
-        payload = json.loads(buf.getvalue())
+        code, out = self._run(json=True)
+        payload = json.loads(out)
         self.assertTrue(payload["checks"])
         self.assertEqual(payload["errors"][0]["detail"], "boom")
         self.assertTrue(payload["log"].endswith("errors.log"))
+
+    def test_json_fails_the_run_as_the_text_does(self):
+        # DIAG-07: the JSON form is the one a health check reads, so it has to
+        # carry the exit status too.
+        code, _ = self._run(json=True)
+        self.assertEqual(code, 0)
+        self.beacon.log_error("cli.render", "boom")
+        code, _ = self._run(json=True)
+        self.assertEqual(code, 1)
+
+    def test_an_unreadable_prefs_domain_is_logged_not_raised(self):
+        failed = subprocess.CompletedProcess([], 1, stdout=b"", stderr=b"no domain")
+        with mock.patch.object(self.beacon.subprocess, "run", return_value=failed):
+            self.assertIsNone(self.beacon._iterm_prefs())
+        entry = self.beacon.read_error_log()[-1]
+        self.assertEqual((entry["op"], entry.get("exit")), ("doctor.iterm-prefs", 1))
 
     def test_adapterless_box_is_not_a_failure(self):
         """iTerm2 is optional by design (NFR-06) — the sessions view is the
