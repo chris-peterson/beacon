@@ -6949,6 +6949,14 @@ class StatusLineLinks(BeaconTest):
         self.assertIn("!21", payload["lines"][payload["stack_order_line"]])
         self.assertNotIn("└", payload["lines"][payload["stack_order_line"]])
 
+    def test_the_panel_offers_no_order_for_dependencies_alone(self):
+        # The order turns only stack edges: a `↳` tree reads the same either way.
+        self._touch(_mr("site", 20))
+        self._touch(_mr("site", 21), waits_on=[_mr("site", 20)])
+        payload = self.beacon._status_panel_payload()
+        self.assertIsNone(payload["stack_order"])
+        self.assertIsNone(payload["stack_order_line"])
+
     def test_the_order_toggles_and_resets(self):
         def config(*values):
             with mock.patch("sys.stdout", new_callable=io.StringIO) as out:

@@ -11,13 +11,19 @@ fits on the panel instead of walking off the right edge. Two stacks off one
 base now open with `└┬`, lined up under the `┬`, so a fork never reads as a
 straight stack.
 
-While the panel draws a stack or dependency tree, an arrow sits just left of
-its top line: `↓` in merge order, what can merge now on top. Press it to draw
+While the panel draws a stack, an arrow sits just left of its top line: `↓` in merge order, what can merge now on top. Press it to draw
 trees top first (`↑`): the CR you're working on at the margin in white, and
 the CRs it's built on under it, down to the stack's base. Dependencies (`↳`)
 keep their direction in both orders, so a CR in another repo that your stack
 waits on stays above it. The choice is saved to your config, so every session
 follows it, and `beacon config stack-order [merge|top]` sets it from a shell.
+
+### Status lines keep their width under a long project name
+
+The status panel's issue, CR, and stack lines now start a short indent in from
+the panel's edge instead of under the branch. A long project name, such as a
+deep path, no longer pushes them right and cuts off their titles. A declared
+mode's label and note still sit under the project, above the lines.
 
 ## 3.0.2
 

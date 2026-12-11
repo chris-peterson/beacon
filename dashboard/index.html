@@ -1615,9 +1615,11 @@
 
       /* The gutter under the project, as the band hangs its rows (STATUS-06,
          STATUS-09): the review's and mode's labels on the left, beside the
-         target, the note, and STATUS-01's lines, which all start under the
-         branch. The padding matches the head row's up to the project, past
-         the activity dot. */
+         target and the note, which start under the branch. STATUS-01's lines
+         span both columns, four cells in from the project as the band draws
+         them past its toggle's cells, so a long project leaves the titles
+         their width. The padding matches the head row's up to the project,
+         past the activity dot. */
       .pip-lines {
         display: grid; grid-template-columns: auto minmax(0, 1fr);
         column-gap: 2ch; padding: 0 0.75rem 0 1.75rem;
@@ -1628,6 +1630,7 @@
       .pip-lines > .g { font-weight: 700; white-space: nowrap; min-width: calc(var(--gutter, 0) * 1ch); }
       .pip-lines > .c { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .pip-lines > .c.note { color: var(--hint); }
+      .pip-lines > .c.line { grid-column: 1 / -1; padding-left: 4ch; }
       .pip-lines > .c.target { color: var(--hint); overflow-wrap: anywhere; white-space: normal; }
       .pip-lines a { text-decoration: underline dashed; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 
@@ -1983,8 +1986,8 @@
       // A mode with no ribbon (retro) marks the head row with its glyph, as the band does.
       // A folded tile leads with the mode's glyph, as a mode with no ribbon does.
       const glyph = mode && (!mode.band || folded) ? (mode.glyph || "") : "";
-      // One gutter column holds the project and the labels under it (STATUS-09), so the branch,
-      // a note, and every status line start together; a head-row glyph widens it by itself and a gap.
+      // One gutter column holds the project and the labels under it (STATUS-09), so the branch
+      // and a note start together; a head-row glyph widens it by itself and a gap.
       // Folded, the mode's label leaves the gutter and its note joins the head row.
       const labels = [reviewLabel, modeBand && !folded ? modeLabel : ""].filter(Boolean);
       const column = Math.max(cells(parts[0] || ""), ...labels.map(cells));
@@ -2014,21 +2017,17 @@
         code.dataset.tip = "Open its directory in " + panel.code_label;
       }
 
-      // Each label pairs with the row at its index, so a label with nothing of its own to say
-      // shares its row with the next status line.
-      const contents = [
+      // Each label pairs with the target or note at its index; the status lines follow on rows of their own.
+      const noted = [
         ...(review ? ['<div class="c target">' + (review.href ? linkHtml(review.href, escapeHtml(review.target)) : escapeHtml(review.target)) + "</div>"] : []),
         ...(modeBand && !folded && noteHtml ? ['<div class="c note">' + noteHtml + "</div>"] : []),
-        ...lines
-          .map((segs) => segs.filter((g) => !("href" in g && used.has(g.label))))
-          .filter((segs) => segs.some((g) => "href" in g || g.text.replace(/[\s·]/g, "") !== ""))
-          .map((segs) => '<div class="c">' + segs.map(segHtml).join("") + "</div>"),
       ];
-      const hung = [];
-      for (let i = 0; i < Math.max(labels.length, contents.length); i++) {
-        hung.push('<span class="g">' + escapeHtml(labels[i] || "") + "</span>" + (contents[i] || '<div class="c"></div>'));
-      }
-      setHtml(row.querySelector(".pip-lines"), hung.join(""));
+      const hung = labels.map((label, i) => '<span class="g">' + escapeHtml(label) + "</span>" + (noted[i] || '<div class="c"></div>'));
+      const listed = lines
+        .map((segs) => segs.filter((g) => !("href" in g && used.has(g.label))))
+        .filter((segs) => segs.some((g) => "href" in g || g.text.replace(/[\s·]/g, "") !== ""))
+        .map((segs) => '<div class="c line">' + segs.map(segHtml).join("") + "</div>");
+      setHtml(row.querySelector(".pip-lines"), hung.concat(listed).join(""));
 
       // The turn is Markdown (WIP-20): escaped first, then formatted, so a link
       // shows as its label and opens on a click.

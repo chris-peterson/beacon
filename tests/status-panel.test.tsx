@@ -103,7 +103,7 @@ function propsOf(tree: unknown, text: string): Record<string, unknown> | undefin
   return propsOf(children, text)
 }
 
-/** Every fixed-width column in a drawn tree, top to bottom: the project's on the head row, then the gutter of each row under it. */
+/** Every fixed-width column in a drawn tree, top to bottom: the project's on the head row, then the gutter of each label row under it. */
 function gutterOf(tree: unknown): number[] {
   if (Array.isArray(tree)) return tree.flatMap(gutterOf)
   if (typeof tree !== 'object' || !tree) return []
@@ -111,6 +111,16 @@ function gutterOf(tree: unknown): number[] {
   const children: unknown = Reflect.get(tree, 'children') ?? props?.children ?? []
   const own = Reflect.get(tree, 'type') === 'Box' && typeof props?.width === 'number' ? [props.width] : []
   return [...own, ...gutterOf(children)]
+}
+
+/** The left indent of every Box that sets one, top to bottom: one per status line. */
+function indentsOf(tree: unknown): number[] {
+  if (Array.isArray(tree)) return tree.flatMap(indentsOf)
+  if (typeof tree !== 'object' || !tree) return []
+  const props = Reflect.get(tree, 'props') as Record<string, unknown> | undefined
+  const children: unknown = Reflect.get(tree, 'children') ?? props?.children ?? []
+  const own = Reflect.get(tree, 'type') === 'Box' && typeof props?.paddingLeft === 'number' ? [props.paddingLeft] : []
+  return [...own, ...indentsOf(children)]
 }
 
 /** The props of the outermost Box that paints a background: the slab. */
@@ -266,7 +276,7 @@ describe('status panel', () => {
     expect(slabOf(drawn)).toMatchObject({ backgroundColor: '#44385f', paddingX: 1, paddingY: 1 })
   })
 
-  test('the mode sits in the gutter under the project, and its note and the status lines start under the branch', async ($, on) => {
+  test('the mode sits in the gutter under the project, its note under the branch, and the status lines hang a short indent from the edge', async ($, on) => {
     worldOf(on, { head: PAUSED })
     await started($)
     const drawn = await $.ui.render(BAND)
@@ -275,16 +285,20 @@ describe('status panel', () => {
     expect(text.indexOf('acme')).toBeLessThan(text.indexOf('⏸ paused'))
     expect(text.indexOf('code .')).toBeLessThan(text.indexOf('⏸ paused'))
     expect(text).toContain('⏸ pausedwaiting for the VPN')
-    // `⏸ paused` is 8 cells, so `acme`'s column widens to it: the head row, the mode's row, the status line's.
-    expect(gutterOf(drawn)).toEqual([8, 8, 8])
+    // `⏸ paused` is 8 cells, so `acme`'s column widens to it: the head row and the mode's row.
+    expect(gutterOf(drawn)).toEqual([8, 8])
+    // The status line leaves the gutter, so a wide project never narrows its titles.
+    expect(text.indexOf('waiting for the VPN')).toBeLessThan(text.indexOf('Fix the widget'))
+    expect(indentsOf(drawn)).toEqual([2])
   })
 
-  test('a mode with no note shares its gutter row with the first status line', async ($, on) => {
+  test('a mode with no note holds its gutter row alone, above the status lines', async ($, on) => {
     worldOf(on, { head: PAUSED_NO_NOTE })
     await started($)
     const drawn = await $.ui.render(BAND)
     expect(textOf(drawn)).toContain('⏸ paused⏸ back after standup')
     expect(gutterOf(drawn)).toEqual([8, 8])
+    expect(indentsOf(drawn)).toEqual([2])
   })
 
   test('the dev cycle draws no slab, and a button is a chip that inverts whole under the pointer', async ($, on) => {
@@ -293,7 +307,8 @@ describe('status panel', () => {
     const drawn = await $.ui.render(BAND)
     expect(propsOf(drawn, 'acme')?.backgroundColor).toBeUndefined()
     expect(slabOf(drawn)).toBeUndefined()
-    expect(gutterOf(drawn)).toEqual([4, 4])
+    expect(gutterOf(drawn)).toEqual([4])
+    expect(indentsOf(drawn)).toEqual([2])
     expect(propsOf(drawn, ' web → ')).toMatchObject({ color: '#8be9fd', backgroundColor: '#343746' })
     // No hover of its own: the terminal's inversion of the plain button is the whole effect.
     expect(hoverOf(drawn, ' web → ')).toBeUndefined()
@@ -331,8 +346,9 @@ describe('status panel', () => {
     await started($)
     const drawn = await $.ui.render(BAND)
     expect(textOf(drawn).startsWith('📋')).toBe(true)
-    // The glyph leads the head row, so the gutter under it spans the glyph's 2 cells, a gap, and `acme`.
-    expect(gutterOf(drawn)).toEqual([4, 8])
+    // The status line hangs from the panel's edge, not past the glyph and `acme`.
+    expect(gutterOf(drawn)).toEqual([4])
+    expect(indentsOf(drawn)).toEqual([2])
   })
 
   test('the declared mode joins Claude Code\'s footer of modes', async ($, on) => {

@@ -7244,8 +7244,9 @@ def _row_edges(entries: list[dict], links: dict) -> tuple[dict, dict]:
 def _statusline_kind_lines(entries: list[dict], links: dict, sgr: str, blocked_sgr: str,
                            width: int | None, labels: dict[str, str] | None,
                            titled: frozenset[str] = frozenset()) -> tuple[list[str], int | None]:
-    """One kind's open work, and the index of its first tree's top line (None
-    with no tree): the entries with no dependency among them share a
+    """One kind's open work, and the index of the top line of its first tree
+    holding a stack (None with none, since the order turns only stack edges):
+    the entries with no dependency among them share a
     line, and each dependency tree follows, one entry per line, indented under
     what it waits on or is stacked on. An indented entry waits on something
     still open on the row, so it takes `blocked_sgr`, and what is left in `sgr`
@@ -7279,7 +7280,7 @@ def _statusline_kind_lines(entries: list[dict], links: dict, sgr: str, blocked_s
             lambda cap: STATUSLINE_SEPARATOR.join(item(u, cap) for u in shared), width))
     tree_start = None
     for tree in trees:
-        if tree_start is None:
+        if tree_start is None and any(stacked_on[u] for _, u in tree):
             tree_start = len(lines)
         lines.extend(_tree_lines(tree, stacked_on, waits_on, by_url, refs, item, width))
     return lines, tree_start
@@ -7578,8 +7579,8 @@ def _status_rows(mode_note: bool = True) -> tuple[list[str], int | None]:
     deliverables, each still carrying its SGR roles. `project` / `task` are the
     head row, so they are not repeated here. Reads only per-session state files,
     never a forge or git, since the panel reads it on every poll. With them,
-    the index of the first dependency tree's top line, where the panel draws
-    its order toggle (STATUS-06), or None with no tree."""
+    the index of the top line of the first tree holding a stack, where the
+    panel draws its order toggle (STATUS-06), or None with no stack."""
     # One line per class, most urgent first: what mode the session declared and
     # why, what it has shipped, then the open work split by kind. Shipping is
     # rare, and burying it among the open refs is what made it unreadable on a

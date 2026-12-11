@@ -275,7 +275,7 @@ export const register: Register = on => {
     // The task is the session's headline, so on the slab it takes the names' color and the default branch recedes behind it.
     const taskColor = band ? RIBBON_TEXT : undefined
     const labels = [review ? `${review.glyph} ${review.label}` : null, mode?.band ? `${mode.glyph} ${mode.label}` : null].filter((l): l is string => !!l)
-    // One gutter column holds the project and, under it, the review's and mode's labels, so the branch, a note, and every status line start together.
+    // One gutter column holds the project and, under it, the review's and mode's labels, so the branch and a note start together.
     const column = Math.max(cells(parts[0] ?? ''), ...labels.map(cells))
     // A mode with no band of its own (retro) keeps its glyph ahead of the project, so the gutter starts past it.
     const headGlyph = mode?.glyph && !mode.band ? mode.glyph : null
@@ -312,8 +312,6 @@ export const register: Register = on => {
       </Box>,
     ]
 
-    // What sits right of the gutter, row by row: the review's target, the mode's note, then the status lines.
-    // Each label pairs with the row at its index, so a label with nothing of its own to say shares its row with the next status line.
     const lineOf = (segs: Segment[], i: number) => segs.flatMap((s, j) => {
       const key = `sl-${i}-${j}`
       // A ref (`!45`) never shrinks: squeezed, it wraps mid-token onto a second row. The titles beside it truncate instead.
@@ -328,30 +326,36 @@ export const register: Register = on => {
         ...(after ? [fixed(`${key}-a`, after)] : []),
       ]
     })
-    // Ahead of contents' status lines sit the review's target and the mode's note, so the tree's row moves down by as many.
-    const lead = (review ? 1 : 0) + (mode?.band && mode.note_line ? 1 : 0)
     const treeLine = kept.findIndex(k => k.at === head?.stack_order_line)
-    const treeRow = head?.stack_order && treeLine >= 0 ? lead + treeLine : -1
-    // The order toggle, in the gap left of the tree's top line: an arrow for which way the tree grows from its base, so it reads as how the tree is drawn.
+    const treeRow = head?.stack_order && treeLine >= 0 ? treeLine : -1
+    // The order toggle, in the cells left of the tree's top line: an arrow for which way the tree grows from its base, so it reads as how the tree is drawn.
     const toggle = head?.stack_order ? (
       <Button key="order" plain label={ORDER_GLYPH[head.stack_order] ?? '↕'} onPress={() => void toggleOrder($)}>
         <Text color={ORDER_HUE} backgroundColor={band}>{ORDER_GLYPH[head.stack_order] ?? '↕'}</Text>
       </Button>
     ) : null
-    const contents = [
+    // Beside the labels: the review's target, then the mode's note, each pairing with the label at its index.
+    const noted = [
       // The target is the question the review answers (which changeset, which CR), so it wraps rather than truncating.
       ...(review ? [[<Text key="rv-t" backgroundColor={band} color={RIBBON_HINT}>{review.href ? <Link href={review.href}>{review.target}</Link> : review.target}</Text>]] : []),
       ...(mode?.band && mode.note_line ? [segmentsOf(mode.note_line).flatMap((s, i) => 'href' in s ? [] : [
         <Text key={`rb-${i}`} backgroundColor={band} color={s.style.bold ? RIBBON_TEXT : RIBBON_HINT} bold={s.style.bold} italic={s.style.italic} wrap="truncate-end">{s.text}</Text>,
       ])] : []),
-      ...rest.map(lineOf),
     ]
-    // The gap between the gutter and the lines is two cells, as on the head row; the toggle takes the first of them on its row.
-    const hung = Array.from({ length: Math.max(labels.length, contents.length) }, (_, i) => (
+    // The gap between the gutter and the target or note is two cells, as on the head row.
+    const hung = labels.map((label, i) => (
       <Box key={`g-${i}`} flexDirection="row">
-        <Box width={gutter} flexShrink={0}>{labels[i] ? [<Text key="label" backgroundColor={band} color={RIBBON_TEXT} bold>{labels[i]}</Text>] : []}</Box>
+        <Box width={gutter} flexShrink={0}><Text backgroundColor={band} color={RIBBON_TEXT} bold>{label}</Text></Box>
+        <Box minWidth={2} flexShrink={0} />
+        <Box flexDirection="row" flexShrink={1}>{noted[i] ?? []}</Box>
+      </Box>
+    ))
+    // The status lines hang a short indent from the panel's edge rather than from the project's column, so a long project leaves the titles their width.
+    // Two cells in, then two for the toggle on the tree's top line and blank on every other, so every line starts in one column.
+    const listed = rest.map((segs, i) => (
+      <Box key={`s-${i}`} flexDirection="row" paddingLeft={2}>
         <Box minWidth={2} flexShrink={0}>{i === treeRow && toggle ? [toggle] : []}</Box>
-        <Box flexDirection="row" flexShrink={1}>{contents[i] ?? []}</Box>
+        <Box flexDirection="row" flexShrink={1}>{lineOf(segs, i)}</Box>
       </Box>
     ))
 
@@ -377,6 +381,7 @@ export const register: Register = on => {
             {actions}
           </Box>
           {hung}
+          {listed}
         </Box>
         {lastError === '' ? [] : [<Text key="err" color="#ff5555" wrap="truncate-end">{lastError}</Text>]}
       </Box>
