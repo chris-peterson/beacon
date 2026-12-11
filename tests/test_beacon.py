@@ -2763,7 +2763,31 @@ class GroupPage(BeaconTest):
         self.assertEqual(url, "")
         self.assertEqual([u for u, _ in ranked], ["https://github.com/one", "https://github.com/two"])
 
-    def _open_url(self, target):
+    def test_a_directory_of_groups_names_its_forge(self):
+        # Each child is a group holding clones, so the directory stands for the
+        # forge itself; a stray clone filed beside them doesn't outvote it.
+        self._clone("forge/tools/a", "git@gitlab.com:tools/a.git")
+        self._clone("forge/web/b", "git@gitlab.com:web/b.git")
+        self._clone("forge/stray", "git@gitlab.com:someone/stray.git")
+        url, ranked = self.beacon._group_url_at(self.root / "forge")
+        self.assertEqual(url, "https://gitlab.com")
+        self.assertEqual(ranked[0], ("https://gitlab.com", 2))
+
+    def test_a_directory_of_forges_names_each_and_chooses_none(self):
+        self._clone("src/github/acme/a", "git@github.com:acme/a.git")
+        self._clone("src/gitlab/tools/b", "git@gitlab.com:tools/b.git")
+        url, ranked = self.beacon._group_url_at(self.root / "src")
+        self.assertEqual(url, "")
+        self.assertEqual([u for u, _ in ranked], ["https://github.com", "https://gitlab.com"])
+
+    def test_most_of_the_clones_carry_the_group(self):
+        for name in ("a", "b", "c"):
+            self._clone(f"mostly/{name}", f"git@github.com:acme/{name}.git")
+        self._clone("mostly/d", "git@github.com:someone/d.git")
+        url, _ = self.beacon._group_url_at(self.root / "mostly")
+        self.assertEqual(url, "https://github.com/acme")
+
+    def _open_url(self, target, choose=None):
         opened = []
         with mock.patch.object(self.beacon, "_button_cmd", return_value=""), \
              mock.patch.object(self.beacon, "_git_remote_url_normalized", return_value=""), \
@@ -2771,7 +2795,7 @@ class GroupPage(BeaconTest):
                                side_effect=lambda a, **k: opened.append(a) or types.SimpleNamespace(
                                    returncode=0, stderr=b"")), \
              contextlib.redirect_stdout(io.StringIO()):
-            self.beacon.cmd_open_url(self.beacon.argparse.Namespace(dir=str(target)))
+            self.beacon.cmd_open_url(self.beacon.argparse.Namespace(dir=str(target), choose=choose))
         return opened
 
     def test_the_button_opens_the_group(self):
@@ -2779,11 +2803,27 @@ class GroupPage(BeaconTest):
         self.assertEqual(self._open_url(self.root / "g"), [["open", "https://gitlab.com/acme/tools"]])
 
     def test_the_button_lists_the_groups_it_could_not_choose_between(self):
+        # The pages on stdout, for the status panel to ask which; the reason on
+        # stderr, for a shell.
         self._clone("mix/a", "git@github.com:one/a.git")
         self._clone("mix/b", "git@github.com:two/b.git")
-        with self.assertRaises(SystemExit) as ctx:
-            self._open_url(self.root / "mix")
-        self.assertIn("https://github.com/one (1)", str(ctx.exception.code))
+        out, err = io.StringIO(), io.StringIO()
+        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(err), \
+                mock.patch.object(self.beacon, "_button_cmd", return_value=""), \
+                mock.patch.object(self.beacon, "_git_remote_url_normalized", return_value=""), \
+                contextlib.redirect_stdout(out):
+            self.beacon.cmd_open_url(self.beacon.argparse.Namespace(dir=str(self.root / "mix"), choose=None))
+        self.assertEqual(ctx.exception.code, self.beacon.OPEN_URL_CHOOSE)
+        self.assertEqual(out.getvalue().split(), ["https://github.com/one", "https://github.com/two"])
+        self.assertIn("https://github.com/one (1)", err.getvalue())
+
+    def test_a_chosen_page_opens_only_if_the_clones_name_it(self):
+        self._clone("mix/a", "git@github.com:one/a.git")
+        self._clone("mix/b", "git@github.com:two/b.git")
+        self.assertEqual(self._open_url(self.root / "mix", choose="https://github.com/two"),
+                         [["open", "https://github.com/two"]])
+        with self.assertRaises(SystemExit):
+            self._open_url(self.root / "mix", choose="https://evil.example")
 
     def test_the_head_offers_the_button_for_a_group(self):
         self.beacon.write_state("anchor.cwd", str(self.root))
@@ -2792,6 +2832,14 @@ class GroupPage(BeaconTest):
              mock.patch.object(self.beacon, "_git_remote_url_normalized", return_value=""):
             head = self.beacon._status_panel_head()
         self.assertEqual(head["forge"], "gitlab")
+
+    def test_the_head_offers_the_button_when_it_must_ask(self):
+        self.beacon.write_state("anchor.cwd", str(self.root))
+        self.beacon.write_state("anchor.group_choices", "https://github.com\nhttps://gitlab.com")
+        with mock.patch.object(self.beacon, "_detect_branch_info", return_value=("", "", "", "")), \
+             mock.patch.object(self.beacon, "_git_remote_url_normalized", return_value=""):
+            head = self.beacon._status_panel_head()
+        self.assertEqual(head["forge"], "github")
 
 
 class ProfileBindsNoKeys(unittest.TestCase):

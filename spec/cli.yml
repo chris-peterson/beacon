@@ -201,6 +201,9 @@ commands:
     args:
     - name: dir
       optional: true
+    flags:
+    - name: --choose
+      arg: URL
 - name: open-code
   usages:
   - summary: 'open a directory in the configured editor (config: buttons.code.cmd)'

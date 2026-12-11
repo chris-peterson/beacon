@@ -511,7 +511,11 @@ _beacon() {
         compadd -- --force
       fi
       ;;
-    open-url|open-code)
+    open-url)
+      (( CURRENT == 3 )) && _files -/
+      compadd -- --choose
+      ;;
+    open-code)
       (( CURRENT == 3 )) && _files -/
       ;;
     completions)
@@ -2091,48 +2095,69 @@ def _clone_origin(repo: Path) -> str:
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
+# How far below a child the first clone is looked for: a group's subgroup's
+# project, or a forge's group's project from a directory of forges (`~/src`).
+_GROUP_SEARCH_DEPTH = 3
+
+
+def _subdirs(d: Path) -> list[Path]:
+    try:
+        return sorted(c for c in d.iterdir() if c.is_dir() and not c.name.startswith("."))
+    except OSError:
+        return []
+
+
+def _first_clone(child: Path) -> tuple[Path | None, int]:
+    """The first clone at or below `child`, level by level, and how many
+    directories it sits below the one being read (`child` itself is 1)."""
+    level = [child]
+    for depth in range(1, _GROUP_SEARCH_DEPTH + 1):
+        repo = next((d for d in level if (d / ".git").exists()), None)
+        if repo is not None:
+            return repo, depth
+        level = [g for d in level for g in _subdirs(d)]
+    return None, 0
+
+
 def _group_candidates(cwd: Path) -> list[tuple[str, int]]:
     """The forge groups (or GitHub owners) the clones below `cwd` belong to, as
     `(url, clones)` most common first. A child that is a clone counts for its
     own group; any other child counts through the first clone inside it (a
     subgroup's project), which keeps a directory of many clones to one read per
     child. The group comes from each clone's origin, not the directory's name,
-    which need not match."""
+    which need not match. A directory at or above a forge's top level counts
+    for the forge itself, its root page."""
     counts: dict[str, int] = {}
-    try:
-        children = sorted(c for c in cwd.iterdir() if c.is_dir() and not c.name.startswith("."))
-    except OSError:
-        return []
-    for child in children:
-        repo, depth = (child, 1) if (child / ".git").exists() else (None, 2)
-        if repo is None:
-            try:
-                repo = next((g for g in sorted(child.iterdir())
-                             if g.is_dir() and (g / ".git").exists()), None)
-            except OSError:
-                repo = None
+    for child in _subdirs(cwd):
+        repo, depth = _first_clone(child)
         if repo is None:
             continue
         page = _web_url_for_remote(_clone_origin(repo))
         if not page:
             continue
-        base, path = page.split("://", 1)[1].split("/", 1)
+        scheme, rest = page.split("://", 1)
+        base, path = rest.split("/", 1)
         group = "/".join(path.split("/")[:-depth])
-        if group:
-            url = f"{page.split('://', 1)[0]}://{base}/{group}"
-            counts[url] = counts.get(url, 0) + 1
+        url = f"{scheme}://{base}/{group}" if group else f"{scheme}://{base}"
+        counts[url] = counts.get(url, 0) + 1
     return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
 
 
 def _group_url_at(cwd: Path) -> tuple[str, list[tuple[str, int]]]:
     """The group page for a directory of clones (STATUS-08), and the candidates
     it chose among. One group wins outright; among several, the one whose last
-    segment is the directory's name; otherwise none, rather than a guess."""
+    segment is the directory's name, else the one more than half the clones
+    belong to (strays filed beside their group's checkouts don't outvote it);
+    otherwise none, rather than a guess, and the caller offers the choice."""
     ranked = _group_candidates(cwd)
     if len(ranked) == 1:
         return ranked[0][0], ranked
     exact = [url for url, _ in ranked if url.rsplit("/", 1)[-1].lower() == cwd.name.lower()]
-    return (exact[0] if len(exact) == 1 else ""), ranked
+    if len(exact) == 1:
+        return exact[0], ranked
+    if ranked and ranked[0][1] * 2 > sum(n for _, n in ranked):
+        return ranked[0][0], ranked
+    return "", ranked
 
 
 def _remote_host(remote_url: str) -> str:
@@ -2728,10 +2753,22 @@ def cmd_open_url(args):
     ranked: list[tuple[str, int]] = []
     if not url:
         url, ranked = _group_url_at(target)
+    chosen = getattr(args, "choose", None)
+    if chosen:
+        # Only a page the clones below name, so a press can't be turned into
+        # opening any URL at all.
+        if chosen not in (u for u, _ in ranked):
+            sys.exit(f"no project page: {chosen} is not a page the clones below {target} name")
+        url = chosen
     if not url and len(ranked) > 1:
+        # The pages go to stdout, one a line, for the status panel to offer as a
+        # choice (OPEN_URL_CHOOSE); the reason goes to stderr for a shell.
+        print("\n".join(u for u, _ in ranked))
         listed = "\n".join(f"  {u} ({n})" for u, n in ranked)
-        sys.exit(f"no project page: the clones below {target} belong to more than "
-                 f"one group, and none is named {target.name!r}:\n{listed}")
+        print(f"no project page: the clones below {target} belong to more than one "
+              f"group, and none holds most of them; pick one with --choose:\n{listed}",
+              file=sys.stderr)
+        sys.exit(OPEN_URL_CHOOSE)
     if not url:
         sys.exit(f"no project page: {target} has no git remote named origin "
                  f"and no clones below it")
@@ -4153,6 +4190,9 @@ def _panel_for(sh: str) -> dict | None:
 
 # WIP-23: the panel's two buttons, by the name the dashboard sends.
 OPEN_VERBS = {"web": "open-url", "code": "open-code"}
+# `open-url`'s exit when the clones below name several pages: the status panel
+# reads it as "ask which", the page list on stdout (STATUS-08).
+OPEN_URL_CHOOSE = 3
 
 
 def _open_for_session(sh: str, target: str) -> tuple[bool, str]:
@@ -5930,11 +5970,16 @@ def _publish_anchor(cwd: Path) -> None:
     write_state("anchor.project", project_display)
     # STATUS-08: outside a repository the web button opens the group the clones
     # below belong to. Found here, once, since the panel's head is polled.
-    group = _group_url_at(cwd)[0] if root is None else ""
+    group, ranked = _group_url_at(cwd) if root is None else ("", [])
     if group:
         write_state("anchor.group_url", group)
     else:
         remove_state("anchor.group_url")
+    # No one page, but pages to choose among: the button stays, and asks.
+    if not group and ranked:
+        write_state("anchor.group_choices", "\n".join(u for u, _ in ranked))
+    else:
+        remove_state("anchor.group_choices")
     icon = _discover_icon_at(cwd)
     if icon:
         write_state("anchor.icon", icon)
@@ -7478,7 +7523,8 @@ def _status_panel_head() -> dict:
     # to open, and a link to one is a 404.
     tracked = state in ("clean", "diverged")
     head.update(branch=branch or None, branch_sync=indicator, branch_slot=slot or None,
-                forge=_forge_name(remote or read_state("anchor.group_url") or ""),
+                forge=_forge_name(remote or read_state("anchor.group_url")
+                                  or (read_state("anchor.group_choices") or "").split("\n")[0]),
                 branch_url=(_branch_url(Path(anchor), branch, remote)[0] or None) if tracked else None)
     return head
 
@@ -9637,6 +9683,9 @@ def _build_parser() -> "argparse.ArgumentParser":
     sp = sub.add_parser("open-url",
                         help="open the project page (config: buttons.web.cmd)")
     sp.add_argument("dir", nargs="?", help="directory to resolve from (default: cwd)")
+    sp.add_argument("--choose", metavar="URL",
+                    help="open this one of the pages the clones below name, "
+                         "when they name more than one")
 
     sp = sub.add_parser("open-code",
                         help="open a directory in the configured editor (config: buttons.code.cmd)")

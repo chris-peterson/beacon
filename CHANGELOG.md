@@ -8,9 +8,11 @@ A session started in a directory of clones, such as `~/src/gitlab/my-group`,
 now gets a web button on the status panel, and pressing it opens that group's
 page (or the GitHub owner's). The group comes from the clones' `origin` URLs
 rather than the directory's name, as `git web` reads it. When the clones belong
-to more than one group, the one named like the directory wins; with none, the
-button reports the candidates instead of guessing. `ssh://` remotes now map to
-their web page too.
+to more than one group, the one named like the directory wins, and otherwise
+the one most of them belong to. A directory of groups, such as `~/src/getty`,
+opens the forge's front page. A directory of forges, such as `~/src`, has no one
+page to open, so the button asks which. `ssh://` remotes now map to their web
+page too.
 
 ### Unselected tab labels are readable again
 

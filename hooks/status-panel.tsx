@@ -7,6 +7,8 @@ const WEB_HUE = '#8be9fd'
 const CODE_HUE = '#ff79c6'
 // The pair reads left to right as near to far: the editor on this directory (`code .`, the command it runs), then the project page out on the web.
 const WEB_LABEL = 'web →'
+// `beacon open-url`'s exit when the directory names several pages, listed on stdout (OPEN_URL_CHOOSE).
+const OPEN_URL_CHOOSE = 3
 // The order toggle is a view setting, not an action, so it takes the tree's own gray (STATUSLINE_TREE_SGR) rather than an action hue.
 const ORDER_HUE = '#9e9e9e'
 // Which way the tree grows from its base: down in merge order, up drawn top first.
@@ -198,6 +200,28 @@ async function openWith($: EngineInterface, verb: 'open-code' | 'open-url'): Pro
     return
   }
   const r = await beacon($, [verb, dir], { timeoutMs: 25_000 })
+  if (verb === 'open-url' && r.exitCode === OPEN_URL_CHOOSE) return choosePage($, dir, r.stdout)
+  if (r.exitCode !== 0) $.ui.toast(`beacon: ${(r.stderr || r.stdout).trim()}`, { timeoutMs: 4000 })
+}
+
+// STATUS-08: the clones below name several pages (`~/src`, one forge a folder), so the press asks which; the dialog takes four, most clones first.
+async function choosePage($: EngineInterface, dir: string, listed: string): Promise<void> {
+  const all = listed.split('\n').map(l => l.trim()).filter(l => l !== '')
+  const pages = all.slice(0, 4)
+  const label = (url: string) => url.replace(/^https?:\/\//, '')
+  let answer: string
+  try {
+    answer = await $.ui.ask('Which page should the web button open?', { header: 'Web page', options: pages.map(label) })
+  } catch {
+    return // dismissed
+  }
+  // Typed under Other, a page past the first four still counts.
+  const page = all.find(url => label(url) === answer.trim() || url === answer.trim())
+  if (!page) {
+    $.ui.toast(`beacon: no page ${answer.trim()} among the clones below ${dir}`, { timeoutMs: 4000 })
+    return
+  }
+  const r = await beacon($, ['open-url', dir, '--choose', page], { timeoutMs: 25_000 })
   if (r.exitCode !== 0) $.ui.toast(`beacon: ${(r.stderr || r.stdout).trim()}`, { timeoutMs: 4000 })
 }
 

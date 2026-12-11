@@ -42,7 +42,9 @@ type Reply = { exitCode: number; stdout: string; stderr: string; isStdoutTruncat
 const ok = (stdout: string): Reply => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
 
 /** The engine and the beacon CLI beneath the hooks module, in memory. */
-function worldOf(on: On, { head = HEAD, statusline = STATUSLINE } = {}) {
+type RunResult = Reply
+
+function worldOf(on: On, { head = HEAD, statusline = STATUSLINE, answer = (_args: string[]): RunResult | undefined => undefined } = {}) {
   const world = { runs: [] as string[][], commands: [] as string[], toasts: [] as string[], sessionId: SESSION_ID }
   mock.clock(on)
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/plugins/beacon', CLAUDE_CODE_SESSION_ID: SESSION_ID } }))
@@ -54,7 +56,7 @@ function worldOf(on: On, { head = HEAD, statusline = STATUSLINE } = {}) {
       const lines = statusline.split('\n').filter(l => l !== '')
       return { value: ok(`${JSON.stringify({ ...JSON.parse(head), lines })}\n`) }
     }
-    return { value: ok('') }
+    return { value: answer(args) ?? ok('') }
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.end', ($, e) => ({ sessionId: e.sessionId }))
@@ -180,6 +182,25 @@ describe('status panel', () => {
     const ui = await $.ui.mount({ ...BAND, plugin: 'beacon' })
     await ui.press({ key: 'web' })
     expect(ran(world.runs, 'open-url', '/src/acme/packages/widget')).toBe(true)
+  })
+
+  test('STATUS-08: a directory naming several pages asks which, and opens the one chosen', async ($, on) => {
+    const pages = 'https://github.com\nhttps://gitlab.com\n'
+    const world = worldOf(on, {
+      answer: args => (args[0] === 'open-url' && !args.includes('--choose')
+        ? { ...ok(pages), exitCode: 3, stderr: 'no project page' } : undefined),
+    })
+    const asked: string[][] = []
+    on('tool.call', { tool: 'AskUserQuestion' }, ($, e) => {
+      const questions = e.tool === 'AskUserQuestion' ? e.questions : []
+      asked.push(...questions.map(q => q.options.map(o => o.label)))
+      return { result: { questions, answers: Object.fromEntries(questions.map(q => [q.question, 'gitlab.com'])) } }
+    })
+    await started($)
+    const ui = await $.ui.mount({ ...BAND, plugin: 'beacon' })
+    await ui.press({ key: 'web' })
+    expect(asked).toEqual([['github.com', 'gitlab.com']])
+    expect(world.runs.some(r => r.join(' ') === 'open-url /src/acme/packages/widget --choose https://gitlab.com')).toBe(true)
   })
 
   test('STATUS-06: a CR link keeps the status line\'s bold and color', async ($, on) => {
