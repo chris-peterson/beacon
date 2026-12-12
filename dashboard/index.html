@@ -2013,8 +2013,9 @@
       web.hidden = !(canOpen && panel.forge);
       code.hidden = !canOpen;
       if (canOpen) {
-        code.textContent = panel.code_label + " .";
-        code.dataset.tip = "Open its directory in " + panel.code_label;
+        code.textContent = panel.code_label;
+        code.dataset.tip = "Open its directory in " + panel.code_editor;
+        web.textContent = panel.web_label;
       }
 
       // Each label pairs with the target or note at its index; the status lines follow on rows of their own.

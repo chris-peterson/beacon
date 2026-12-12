@@ -2572,21 +2572,42 @@ def cmd_copy_url(_args):
 # default, was such an option, and it never maximized either: VS Code has no CLI
 # flag for window state, only the `window.newWindowDimensions` setting.
 BUTTON_DEFAULTS = {"web": "", "code": "code"}
+WEB_BUTTON_LABEL = "web →"
+
+
+def _button_field(name: str, field: str) -> str | None:
+    """One field of a status panel button as the user config sets it, stripped,
+    or None when blank or absent. `buttons.<name>` is read first, then 2.x's
+    `statusbar.buttons.<name>`, field by field: 3.0 moved the block without
+    carrying it over, and a command set in 2.x reverted to `code` with nothing
+    to say so. Read on the press, so a change applies with no reinstall."""
+    config = _load_config()
+    statusbar = config.get("statusbar")
+    for section in (config.get("buttons"), statusbar.get("buttons") if isinstance(statusbar, dict) else None):
+        cfg = section.get(name) if isinstance(section, dict) else None
+        value = cfg.get(field) if isinstance(cfg, dict) else None
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
 
 
 def _button_cmd(name: str) -> str:
-    """The command behind one of the status panel's buttons: the user's
-    `buttons.<name>.cmd` over the default above, read on the press, so a new
-    command applies with no reinstall.
+    """The command behind one of the status panel's buttons, over the default
+    above. A blank or absent `cmd` means the default: a bare `code` for `code`,
+    and for `web` the empty string that opens the `origin` remote's page. One
+    rule covers both, so there is no third "explicitly disabled" state for a
+    caller to interpret."""
+    return _button_field(name, "cmd") or BUTTON_DEFAULTS[name]
 
-    A blank or absent `cmd` means the default: a bare `code` for `code`, and for
-    `web` the empty string that opens the `origin` remote's page. One rule
-    covers both, so there is no third "explicitly disabled" state for a caller
-    to interpret."""
-    section = _load_config().get("buttons")
-    cfg = section.get(name) if isinstance(section, dict) else None
-    cmd = cfg.get("cmd") if isinstance(cfg, dict) else None
-    return cmd.strip() if isinstance(cmd, str) and cmd.strip() else BUTTON_DEFAULTS[name]
+
+def _button_label(name: str) -> str:
+    """The text on one of the status panel's buttons: its configured `label`,
+    else for `code` the editor's program and the directory it opens (`subl .`),
+    so a `subl` user isn't told `code`."""
+    label = _button_field(name, "label")
+    if label:
+        return label
+    return f"{_code_editor()} ." if name == "code" else WEB_BUTTON_LABEL
 
 
 def _code_launch_argv() -> list[str]:
@@ -7506,7 +7527,8 @@ def _status_panel_head() -> dict:
     # anchor (HOOK-08b), never the payload's drifting cwd.
     anchor = read_state("anchor.cwd")
     head.update(anchor_cwd=anchor, branch=None, branch_sync="", branch_slot=None, branch_url=None,
-                forge=None, code_label=_code_button_label())
+                forge=None, code_label=_button_label("code"), code_editor=_code_editor(),
+                web_label=_button_label("web"))
     if not anchor or not Path(anchor).is_dir():
         return head
     # Local git only: never a forge, since this beats every 15s.
@@ -7567,9 +7589,9 @@ def _forge_name(remote: str) -> str | None:
     return known or (labels[-2] if len(labels) > 1 else host)
 
 
-def _code_button_label() -> str:
-    """The status panel's code button says what it runs: the configured
-    editor's program (`code`), so a `subl` user isn't told `code`."""
+def _code_editor() -> str:
+    """The program the code button runs, by name (`subl` for
+    `/usr/local/bin/subl -n`): what the tab stack's tooltip names."""
     return Path(_code_launch_argv()[0]).name
 
 

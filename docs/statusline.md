@@ -104,7 +104,13 @@ What each button runs comes from `~/.config/beacon/config.json` (or `$XDG_CONFIG
 }
 ```
 
-Set only what you're changing: a missing or blank `cmd` means the default. A change applies on the next press, with nothing to re-run. The program is resolved on your `PATH` and then, failing that, by asking your login shell, so a git alias or a script both work (Claude Code hands a hooks module no interactive `PATH`, so `/opt/homebrew/bin` and friends are otherwise invisible). If neither can find it, the button says so and names the key to fix rather than quietly opening something else.
+Each button also takes a `label`, the text it shows on the panel and the tab stack in place of the default (`code .`, the editor's program, and `web →`):
+
+```json
+{ "buttons": { "code": { "cmd": "jb", "label": "↗ jetbrains" } } }
+```
+
+Set only what you're changing: a missing or blank `cmd` or `label` means the default. A config written for 2.x, with the block under `statusbar.buttons`, still works, and anything set under `buttons` wins over it. A change applies on the next press, with nothing to re-run. The program is resolved on your `PATH` and then, failing that, by asking your login shell, so a git alias or a script both work (Claude Code hands a hooks module no interactive `PATH`, so `/opt/homebrew/bin` and friends are otherwise invisible). If neither can find it, the button says so and names the key to fix rather than quietly opening something else.
 
 Both buttons hand your command the session's directory, the one Claude Code started in, but not the same way:
 

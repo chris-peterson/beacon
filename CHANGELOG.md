@@ -24,6 +24,11 @@ of your own, the layout leaves it alone.
 
 ### Fixes
 
+- The status panel's buttons follow a 2.x config again. 3.0 moved the button
+  settings from `statusbar.buttons` to `buttons` and read nothing at the old
+  path, so an editor command set in 2.x (`"cmd": "jb"`) went back to `code`
+  without a word. The old block is read again, and a button's `label` is
+  honored again, on the status panel and the tab stack alike.
 - `beacon doctor` no longer crashes when iTerm2's preferences can't be read, and
   `doctor --json` now exits non-zero on a failed check or a recorded error, as
   the text form does, so it can gate a health check.

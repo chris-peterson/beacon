@@ -1765,6 +1765,39 @@ class CustomizableButtons(unittest.TestCase):
         with self._config(buttons="web"):
             self.assertEqual(self.beacon._button_cmd("web"), "")
 
+    def test_a_2x_statusbar_block_still_sets_the_buttons(self):
+        # 3.0 moved the block from `statusbar.buttons` and read nothing at the
+        # old path, so a 2.x editor command silently reverted to `code`.
+        with self._config(statusbar={"buttons": {"code": {"label": "↗ jetbrains", "cmd": "jb"},
+                                                 "web": {"label": "↖ web", "cmd": ""}}}):
+            self.assertEqual(self.beacon._button_cmd("code"), "jb")
+            self.assertEqual(self.beacon._button_cmd("web"), "")
+            self.assertEqual(self.beacon._button_label("code"), "↗ jetbrains")
+            self.assertEqual(self.beacon._button_label("web"), "↖ web")
+
+    def test_the_buttons_block_wins_over_the_2x_block_field_by_field(self):
+        with self._config(buttons={"code": {"cmd": "subl -n"}},
+                          statusbar={"buttons": {"code": {"label": "↗ jetbrains", "cmd": "jb"}}}):
+            self.assertEqual(self.beacon._button_cmd("code"), "subl -n")
+            self.assertEqual(self.beacon._button_label("code"), "↗ jetbrains")
+
+    def test_the_label_is_read_from_the_block(self):
+        with self._buttons(code={"cmd": "jb", "label": " ↗ jetbrains "}, web={"label": "repo"}):
+            self.assertEqual(self.beacon._button_label("code"), "↗ jetbrains")
+            self.assertEqual(self.beacon._button_label("web"), "repo")
+
+    def test_an_unset_label_says_what_the_button_runs(self):
+        with self._buttons(code={"cmd": "/usr/local/bin/subl -n"}):
+            self.assertEqual(self.beacon._button_label("code"), "subl .")
+            self.assertEqual(self.beacon._button_label("web"), "web →")
+
+    def test_the_panel_head_carries_both_labels(self):
+        with self._buttons(code={"cmd": "jb", "label": "↗ jetbrains"}):
+            head = self.beacon._status_panel_head()
+        self.assertEqual(head["code_label"], "↗ jetbrains")
+        self.assertEqual(head["code_editor"], "jb")
+        self.assertEqual(head["web_label"], "web →")
+
     def test_no_placeholder_survives_into_the_written_profile(self):
         # An unsubstituted placeholder still parses as JSON, so it ships as a
         # literal `__BEACON_…__` button title rather than failing the install.
@@ -2690,7 +2723,7 @@ class TheStatusPanelDrawsThisSession(BeaconTest):
         self.assertEqual(head["branch_url"], "https://github.com/acme/widgets/tree/fix-widget")
         self.assertNotIn("project_url", head)
         self.assertEqual(head["forge"], "github")
-        self.assertEqual(head["code_label"], "code")
+        self.assertEqual(head["code_label"], "code .")
 
     def test_the_web_button_is_named_for_its_forge(self):
         name = self.beacon._forge_name
@@ -2701,7 +2734,7 @@ class TheStatusPanelDrawsThisSession(BeaconTest):
 
     def test_the_code_button_says_the_editor_it_runs(self):
         with mock.patch.object(self.beacon, "_button_cmd", return_value="/usr/local/bin/subl -n"):
-            self.assertEqual(self.beacon._code_button_label(), "subl")
+            self.assertEqual(self.beacon._code_editor(), "subl")
 
     def test_an_untracked_branch_has_no_link(self):
         anchor = tempfile.mkdtemp()

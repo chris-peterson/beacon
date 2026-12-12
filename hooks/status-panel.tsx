@@ -6,7 +6,6 @@ const BRANCH_HUE: Record<string, string> = { default: '#8d98c4', clean: '#8be9fd
 const WEB_HUE = '#8be9fd'
 const CODE_HUE = '#ff79c6'
 // The pair reads left to right as near to far: the editor on this directory (`code .`, the command it runs), then the project page out on the web.
-const WEB_LABEL = 'web →'
 // `beacon open-url`'s exit when the directory names several pages, listed on stdout (OPEN_URL_CHOOSE).
 const OPEN_URL_CHOOSE = 3
 // The order toggle is a view setting, not an action, so it takes the tree's own gray (STATUSLINE_TREE_SGR) rather than an action hue.
@@ -67,8 +66,9 @@ type Head = {
   branch_url: string | null
   /** The project page's host by name (`github`); null with no remote, which leaves the web button off. */
   forge: string | null
-  /** The editor the code button runs, by its program's name (`code`). */
+  /** STATUS-08: each button's text, its configured `label` or beacon's default (`code .`, `web →`). */
   code_label: string
+  web_label: string
   /** STATUS-04: a held review, drawn as the slab's first row; null with none. */
   review?: { glyph: string; label: string; band: string; target: string; href: string | null } | null
   /** STATUS-01's lines, with their SGR and OSC-8 sequences. */
@@ -327,8 +327,8 @@ export const register: Register = on => {
     // The editor and the page only once the anchor is known: before it, a press could only answer that there is no directory.
     // Docked at the end of the head row, the panel's top right, so they hold one place whatever the slab carries under it.
     const opens = !head?.anchor_cwd ? [] : [
-      button('code', `${head.code_label} .`, CODE_HUE, 'open-code'),
-      ...(head.forge ? [button('web', WEB_LABEL, WEB_HUE, 'open-url')] : []),
+      button('code', head.code_label, CODE_HUE, 'open-code'),
+      ...(head.forge ? [button('web', head.web_label, WEB_HUE, 'open-url')] : []),
     ]
     const actions = opens.length === 0 ? [] : [
       <Box key="actions" flexDirection="row" gap={2} flexShrink={0}>

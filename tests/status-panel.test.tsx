@@ -6,7 +6,7 @@ const SESSION: SessionStartInput = { surface: 'terminal', isInteractive: true, c
 const ESC = '\x1b'
 // Styled as beacon's status lines style a CR: STATUSLINE_CR_SGR on the ref, STATUSLINE_TITLE_SGR on its title.
 const STATUSLINE = `⏸ back after standup · ${ESC}[1;37m${ESC}]8;;https://example.com/acme/pull/7${ESC}\\!7${ESC}[22;2;37m Fix the widget${ESC}]8;;${ESC}\\${ESC}[0m\n`
-const HEAD = JSON.stringify({ project: 'acme', branch: 'fix-widget', task: 'widgets', mode: null, color_state: 'idle', anchor_cwd: '/src/acme/packages/widget', branch_sync: '↑2', branch_slot: 'diverged', branch_url: 'https://github.com/acme/acme/tree/fix-widget', forge: 'github', code_label: 'code' })
+const HEAD = JSON.stringify({ project: 'acme', branch: 'fix-widget', task: 'widgets', mode: null, color_state: 'idle', anchor_cwd: '/src/acme/packages/widget', branch_sync: '↑2', branch_slot: 'diverged', branch_url: 'https://github.com/acme/acme/tree/fix-widget', forge: 'github', code_label: 'code .', web_label: 'web →' })
 
 const BAND: RenderInput<'AbovePrompt', 'terminal'> = {
   component: 'AbovePrompt',
