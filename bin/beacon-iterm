@@ -3,7 +3,8 @@
 
 Stateless CLI. Most subcommands paint one surface via an escape sequence;
 `focus` is the exception — an out-of-band Apple Events action.
-  uservar      — set a user variable (SetUserVar=)
+  uservar      — set a user variable (SetUserVar=), or unset it
+  uservar-batch — set several user variables in one invocation
   badge-format — set the per-session badge format template
   badge-color  — set the per-session badge color (SetColors=badge=)
   tab-color    — set the per-tab color (SetColors=tab=)
@@ -156,9 +157,13 @@ def cmd_tab_color(args):
 
 
 def cmd_uservar(args):
-    name = args.name
-    value = args.value or ""
-    _osc(f"1337;SetUserVar={name}={_b64(value)}")
+    # No value unsets the variable (`SetUserVar=<name>`, iTerm2 3.7.10), which
+    # an interpolated string can tell apart from an empty one: `== null` holds
+    # only for a variable that isn't set. Rich tab line 1 relies on it (TITLE-08).
+    if args.value is None:
+        _osc(f"1337;SetUserVar={args.name}")
+        return
+    _osc(f"1337;SetUserVar={args.name}={_b64(args.value)}")
 
 
 def cmd_uservar_batch(args):
@@ -346,6 +351,14 @@ def _tab_height(font_size: int, padding: int = DEFAULT_TAB_VERTICAL_PADDING) -> 
     subtitle = round(font_size * _SUBTITLE_SCALE) * _LABEL_LINE_HEIGHT
     below_center = title + subtitle / 2 - _ITERM_LABEL_NUDGE
     return round(2 * (below_center + _TAB_LABEL_MARGIN + padding))
+
+
+# The beacon dynamic profile's Guid, as iterm/profile.json.template declares it.
+# With rich tabs on (CLI-18d) the CLI names it as the default profile without
+# reading the plugin's files: iTerm2 draws a window's rich tab lines from the
+# profile the window was created with, so the profile new windows open with is
+# a layout setting.
+BEACON_PROFILE_GUID = "ec2933e2-0e56-4d96-9a63-245d5ec7c527"
 
 
 # The ⌘K binding 3.0.0's layout wrote for the retired session picker, as
@@ -539,6 +552,21 @@ _STYLE_SPECS = {"compact": _COMPACT_TAB_STYLE, "regular": _REGULAR_TAB_STYLE}
 # Regular off macOS 26, with PSMYosemiteTabStyle; Regular on 26 with Tahoe).
 _MINIMAL_ONLY_KEYS = {"CompactMinimalTabBarHeight", "MinimalSelectedTabUnderlineProminence",
                       "MinimalTabStyleOutlineStrength"}
+# With rich tabs on (CLI-18d) the label is the profile's rich lines rather than
+# the session name, so the rows that exist only to fit or render a two-line name
+# have nothing to act on, and the default profile is what puts the lines on a
+# window.
+_SESSION_NAME_KEYS = {"DefaultTabBarHeight", "CompactMinimalTabBarHeight", "HTMLTabTitles",
+                      "ShowPaneTitles", "ShowWindowNameBesideTabs"}
+_RICH_DEFAULT_PROFILE = {
+    "key": "Default Bookmark Guid", "want": BEACON_PROFILE_GUID, "type": "string",
+    "label": "beacon is the default profile",
+    "why": "iTerm2 draws a window's rich tab lines from the profile the window "
+           "opened with, so a window opened in any other profile shows none of "
+           "beacon's label. beacon inherits everything else from the profile "
+           "that was your default",
+    "where": "Settings → Profiles → Other Actions → Set as Default",
+}
 # The per-pane title bar (CLI-18c), which carries the pane's close button. These
 # rows stand in for the ShowPaneTitles row; iTerm2 reads the second only while
 # the first is on, so the off case audits nothing beyond ShowPaneTitles.
@@ -567,7 +595,8 @@ def _sized(spec, font_size: int, padding: int):
 def _recommended_layout(style: str = DEFAULT_TAB_STYLE,
                         font_size: int = DEFAULT_TAB_FONT_SIZE,
                         padding: int = DEFAULT_TAB_VERTICAL_PADDING,
-                        pane_title_bar: bool = False) -> tuple:
+                        pane_title_bar: bool = False,
+                        rich: bool = False) -> tuple:
     if style not in TAB_STYLES:
         raise ValueError(f"unknown tab style {style!r}; expected one of {', '.join(TAB_STYLES)}")
     if font_size not in TAB_FONT_SIZES:
@@ -582,7 +611,10 @@ def _recommended_layout(style: str = DEFAULT_TAB_STYLE,
         style_spec = _STYLE_SPECS[style]
         layout = tuple(style_spec if spec["key"] == style_spec["key"] else spec
                        for spec in RECOMMENDED_LAYOUT if spec["key"] not in _MINIMAL_ONLY_KEYS)
-    if pane_title_bar:
+    if rich:
+        layout = (_RICH_DEFAULT_PROFILE,) + tuple(
+            spec for spec in layout if spec["key"] not in _SESSION_NAME_KEYS)
+    elif pane_title_bar:
         layout = tuple(row for spec in layout
                        for row in (_PANE_TITLE_BAR_ON if spec["key"] == "ShowPaneTitles"
                                    else (spec,)))
@@ -600,8 +632,9 @@ def _aligned(spec, current) -> bool:
 
 
 def _layout_drift(style: str = DEFAULT_TAB_STYLE, font_size: int = DEFAULT_TAB_FONT_SIZE,
-                  padding: int = DEFAULT_TAB_VERTICAL_PADDING, pane_title_bar: bool = False):
-    return [s for s in _recommended_layout(style, font_size, padding, pane_title_bar)
+                  padding: int = DEFAULT_TAB_VERTICAL_PADDING, pane_title_bar: bool = False,
+                  rich: bool = False):
+    return [s for s in _recommended_layout(style, font_size, padding, pane_title_bar, rich)
             if not _aligned(s, _current(s))]
 
 
@@ -755,13 +788,17 @@ def _running_caveat() -> str:
 
 
 def _configure_audit(style: str = DEFAULT_TAB_STYLE, font_size: int = DEFAULT_TAB_FONT_SIZE,
-                     padding: int = DEFAULT_TAB_VERTICAL_PADDING, pane_title_bar: bool = False):
+                     padding: int = DEFAULT_TAB_VERTICAL_PADDING, pane_title_bar: bool = False,
+                     rich: bool = False):
     aligned = "\x1b[32m✓\x1b[0m"
     differs = "\x1b[33m✗\x1b[0m"
-    layout = _recommended_layout(style, font_size, padding, pane_title_bar)
-    padded = f", {padding}pt vertical padding" if padding else ""
-    titled = ", pane title bars" if pane_title_bar else ""
-    print(f"Recommended iTerm2 fleet layout ({style} tabs, {font_size}pt labels{padded}{titled}) "
+    layout = _recommended_layout(style, font_size, padding, pane_title_bar, rich)
+    if rich:
+        extras = ", rich tabs"
+    else:
+        extras = ((f", {padding}pt vertical padding" if padding else "")
+                  + (", pane title bars" if pane_title_bar else ""))
+    print(f"Recommended iTerm2 fleet layout ({style} tabs, {font_size}pt labels{extras}) "
           "— app-wide prefs:\n")
     drift = []
     for s in layout:
@@ -898,23 +935,24 @@ def _configure_defer(args):
 def _layout_options(args) -> tuple:
     """The settings `_recommended_layout` takes, from the parsed flags."""
     return (args.tab_style, args.tab_font_size, args.tab_vertical_padding,
-            args.pane_title_bar == "on")
+            args.pane_title_bar == "on", args.rich_tabs == "on")
 
 
 def _layout_flags(args) -> list:
     """The settings a restart or deferred-write helper is re-invoked with."""
     return ["--tab-style", args.tab_style, "--tab-font-size", str(args.tab_font_size),
             "--tab-vertical-padding", str(args.tab_vertical_padding),
-            "--pane-title-bar", args.pane_title_bar]
+            "--pane-title-bar", args.pane_title_bar, "--rich-tabs", args.rich_tabs]
 
 
 def _queue_after_quit(selected, flags: list) -> None:
+    import shlex
     import subprocess
     import tempfile
 
     keys_csv = ",".join(s["key"] for s in selected)
     labels = ", ".join(s["label"].lower() for s in selected)
-    apply_now = f"{_advertised_command()} --write --yes --keys {keys_csv}"
+    apply_now = f"{_advertised_command()} --write --yes --keys {shlex.quote(keys_csv)}"
     if not _is_iterm_running():
         _apply_layout(selected, relaunch=False)
         print(f"Applied {len(selected)} setting(s) while iTerm2 is closed.")
@@ -1047,7 +1085,9 @@ def cmd_remigrate_profiles(args):
 # machine that isn't already holding the gaps shut.
 #
 # Deliberately absent is everything that is the user's own rather than a render
-# input: `NewBookmarks` and `DefaultBookmarkGuid` (every saved profile),
+# input: `New Bookmarks` and `Default Bookmark Guid` (every saved profile, and
+# which one is the default: `configure --rich-tabs on` makes that beacon's, but
+# clearing it would hand iTerm2 an arbitrary default rather than the user's own),
 # `GlobalKeyMap` / `Actions` / `PointerActions` (key and mouse bindings),
 # `CustomColorPresets`, `WindowArrangements`, the hotkey windows, and the
 # updater's state. This finds gaps in beacon's recommendation; it does not take
@@ -1259,9 +1299,10 @@ def main(argv=None):
     sp.add_argument("value")
     sp.set_defaults(func=cmd_tab_color)
 
-    sp = sub.add_parser("uservar", parents=[osc], help="publish user.<name>=<value>")
+    sp = sub.add_parser("uservar", parents=[osc],
+                        help="publish user.<name>=<value>, or unset it when the value is omitted")
     sp.add_argument("name")
-    sp.add_argument("value", nargs="?", default="")
+    sp.add_argument("value", nargs="?")
     sp.set_defaults(func=cmd_uservar)
 
     sp = sub.add_parser("uservar-batch", parents=[osc],
@@ -1317,6 +1358,10 @@ def main(argv=None):
     sp.add_argument("--pane-title-bar", choices=("on", "off"), default="off",
                     help="whether a split pane shows a title bar, which carries its "
                          "close button (default: off)")
+    sp.add_argument("--rich-tabs", choices=("on", "off"), default="off",
+                    help="whether the label is drawn as iTerm2 rich tab lines, which "
+                         "makes beacon the default profile and drops the session-name "
+                         "rows (default: off)")
     sp.add_argument("--defer", action="store_true",
                     help="write the drifted settings the next time iTerm2 quits "
                          "(or now, if it is closed) instead of restarting it")

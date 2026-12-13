@@ -86,6 +86,7 @@ The sessions view (`wip` / `watch` / `serve`) needs only:
 The per-pane painting layer (tab label, color, and mode glyph; spec §4) additionally needs:
 
 - macOS with iTerm2: the render adapter is iTerm2-specific. `install` detects iTerm.app and skips these steps when it's absent.
+- Optionally, **iTerm2 3.7.10 or later** for [rich tabs](https://chris-peterson.github.io/beacon/#/iterm/layout?id=rich-tabs-preview), a preview that draws the label with iTerm2's rich tab content. It's off by default; `beacon config tab.rich on` turns it on and makes `beacon` iTerm2's default profile.
 - zsh: the shell snippet relies on zsh-only features.
 
 The always-on serve service (`beacon serve install`) uses launchd on macOS, systemd user units on Linux.

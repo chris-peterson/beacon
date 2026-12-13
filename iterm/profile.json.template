@@ -16,6 +16,32 @@
       "Badge Max Height": 0.06,
       "Badge Right Margin": 12,
       "Badge Top Margin": 0,
+      "Show Rich Tab Content": false,
+      "Tab Content Maximum Lines": 0,
+      "Tab Content Layout": [
+        {
+          "id": "beacon.label",
+          "size": "regular"
+        },
+        {
+          "id": "beacon.task",
+          "size": "small"
+        }
+      ],
+      "Tab Content Lines": {
+        "beacon.label": {
+          "text": "\\(user.beacon_label? == null ? user.beacon_title? : user.beacon_label?)",
+          "bold": true,
+          "secondary": false,
+          "collapse": false
+        },
+        "beacon.task": {
+          "text": "<font color=\"\\(statusColor)\">\\(user.beacon_task_line?)</font>",
+          "html": true,
+          "secondary": true,
+          "collapse": true
+        }
+      },
       "Tags": [
         "beacon"
       ]

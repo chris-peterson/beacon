@@ -433,7 +433,7 @@ _beacon() {
     'install:run all install steps (wrapper, completions, + iTerm2 adapter if present)'
     'refresh-iterm-profiles:re-render the iTerm2 dynamic profile from config'
     'layout:audit or apply the app-wide iTerm2 fleet layout'
-    'config:show or change the user config (tab.style, tab.look, tab.indent, tab.font-size, tab.vertical-padding, pane-title-bar, iterm-notifications, auto-pause, origins, stack-order)'
+    'config:show or change the user config (tab.rich, tab.style, tab.look, tab.indent, tab.font-size, tab.vertical-padding, pane-title-bar, iterm-notifications, auto-pause, origins, stack-order)'
     'copy-url:copy the resolved URL to the clipboard'
     'open-url:open the project page (buttons.web.cmd)'
     'open-code:open a directory in the configured editor'
@@ -530,8 +530,9 @@ _beacon() {
       ;;
     config)
       case "$CURRENT" in
-        3) compadd tab tab.style tab.look tab.indent tab.indent.1 tab.indent.2 tab.font-size tab.vertical-padding pane-title-bar iterm-notifications auto-pause origins stack-order ;;
+        3) compadd tab tab.rich tab.style tab.look tab.indent tab.indent.1 tab.indent.2 tab.font-size tab.vertical-padding pane-title-bar iterm-notifications auto-pause origins stack-order ;;
         4) [[ "${words[3]}" == tab ]] && compadd reset
+           [[ "${words[3]}" == tab.rich ]] && compadd on off reset
            [[ "${words[3]}" == tab.style ]] && compadd minimal compact regular
            [[ "${words[3]}" == tab.look ]] && compadd modern legacy
            [[ "${words[3]}" == tab.indent* ]] && compadd reset
@@ -689,6 +690,10 @@ PLAN_PERMISSION_MODE = "plan"
 # phase. A mark on the ~90% of tabs that are dev would also cost the rare marks
 # the salience that is their whole job.
 DEV_TITLE_LEAD = " "
+# The same lead on a rich tab (TITLE-08): nothing. The rich lines under line 1
+# start flush, and so does a plain shell's label, so a space would be the one
+# inset in the column.
+RICH_DEV_TITLE_LEAD = ""
 # What leads line 1 instead, in the dev cycle, while the turn has ended with
 # background work still running (TITLE-06): the session is idle but not ready.
 BACKGROUND_TITLE_LEAD = "⏳ "
@@ -911,6 +916,13 @@ def _switch(raw, name: str) -> bool:
     return False
 
 
+def _rich_tabs() -> bool:
+    """Whether the tab label is drawn as iTerm2 rich tab lines (`tab.rich` in the
+    user config, TITLE-08) rather than through the session name (TITLE-05). Off
+    by default while the rich label catches up with the session-name one."""
+    return _switch(_tab_config().get("rich"), "tab.rich")
+
+
 def _pane_title_bar() -> bool:
     """Whether `beacon layout` recommends a title bar on each split pane
     (`pane_title_bar` in the user config, CLI-18c)."""
@@ -954,7 +966,8 @@ def _layout_args() -> list[str]:
     """What every `beacon-iterm configure` call is told about the user's layout."""
     return ["--tab-style", _tab_style(), "--tab-font-size", str(_tab_font_size()),
             "--tab-vertical-padding", str(_tab_vertical_padding()),
-            "--pane-title-bar", _on_off(_pane_title_bar())]
+            "--pane-title-bar", _on_off(_pane_title_bar()),
+            "--rich-tabs", _on_off(_rich_tabs())]
 
 
 def _valid_tab_indent(n) -> bool:
@@ -989,8 +1002,10 @@ def _tab_hex(color_state: str) -> str:
     """The hex the *tab* paints for a color state (TAB-04) — the canonical hue
     under its area weight for the user's tab style. Every other surface takes
     COLOR_PALETTE directly: a weight tuned for a full-bleed tab erases a 10px
-    dashboard dot. The modern look (TAB-05) paints its own fills instead."""
-    if _tab_look() == "modern":
+    dashboard dot. The modern look (TAB-05) paints its own fills instead, and so
+    does a rich tab, whose task line is drawn in Claude Code's status color
+    (TITLE-08)."""
+    if _rich_tabs() or _tab_look() == "modern":
         return MODERN_TAB_FILL.get(color_state, MODERN_TAB_FILL["idle"])
     base = COLOR_PALETTE.get(color_state, COLOR_PALETTE["idle"])
     return _mute_hex(base, TAB_MUTE[_tab_style()].get(color_state, 1.0))
@@ -2836,7 +2851,7 @@ def cmd_data_dir(_args):
 
 def cmd_shell_init(_args):
     """Print the source-time answers shell/beacon.zsh needs, as a zsh-sourceable
-    block. Both were separate subcommands, which cost two interpreter startups in
+    block. The data dir and the badge were separate subcommands, which cost two interpreter startups in
     every new terminal — the largest single item in that file's budget. The shell
     caches this block and regenerates it only when an input file is newer, so the
     steady state spawns nothing at all."""
@@ -2846,9 +2861,11 @@ def cmd_shell_init(_args):
     # can't see a config that was deleted — nothing is newer than the cache
     # afterwards — which would strand the shell on the settings it used to have.
     had_config = "1" if _config_file().exists() else ""
+    rich = "1" if _rich_tabs() else ""
     sys.stdout.write(
         f"_BEACON_DATA_DIR={shlex.quote(str(DATA_DIR))}\n"
         f"_BEACON_BADGE_ON={shlex.quote(on)}\n"
+        f"_BEACON_RICH_TABS={shlex.quote(rich)}\n"
         f"_BEACON_INIT_HAD_CONFIG={shlex.quote(had_config)}\n"
     )
 
@@ -6077,6 +6094,27 @@ def _is_iterm_running() -> bool:
         return False
 
 
+def _iterm_app_path() -> Path | None:
+    """Where iTerm.app is installed, or None (also off macOS)."""
+    if sys.platform != "darwin":
+        return None
+    for p in (Path("/Applications/iTerm.app"),
+              Path.home() / "Applications" / "iTerm.app"):
+        if p.exists():
+            return p
+    # Launch Services lookup catches non-standard install locations.
+    try:
+        r = subprocess.run(
+            ["osascript", "-e", 'POSIX path of (path to application id "com.googlecode.iterm2")'],
+            capture_output=True, text=True, timeout=3,
+        )
+    except Exception as exc:
+        log_error("osascript.app-path", f"{type(exc).__name__}: {exc}")
+        return None
+    path = r.stdout.strip()
+    return Path(path) if r.returncode == 0 and path.endswith(".app/") else None
+
+
 def _is_iterm_installed() -> bool:
     """Whether the iTerm2 render adapter can be configured on this machine —
     macOS with iTerm.app present. Gates the iTerm2-specific install steps; a
@@ -6084,22 +6122,47 @@ def _is_iterm_installed() -> bool:
     adapter needs `defaults`/`osascript`/DynamicProfiles (all macOS) plus the
     app itself, so a macOS user on kitty/Terminal.app with no iTerm2 is
     correctly treated as adapter-less."""
-    if sys.platform != "darwin":
-        return False
-    for p in (Path("/Applications/iTerm.app"),
-              Path.home() / "Applications" / "iTerm.app"):
-        if p.exists():
-            return True
-    # Launch Services lookup catches non-standard install locations.
+    return _iterm_app_path() is not None
+
+
+# NFR-13: the oldest iTerm2 a rich tab (TITLE-08) runs on. 3.7.10 draws a tab's
+# rich lines, and unsets a user var (`SetUserVar=<name>`), which is how line 1
+# hands back to the shell. The session-name label needs neither.
+MIN_RICH_ITERM_VERSION = (3, 7, 10)
+_ITERM_VERSION_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?")
+
+
+def _iterm_version() -> tuple[str, tuple[int, int, int]] | None:
+    """The installed iTerm2's version, as its bundle states it and as numbers to
+    compare, or None when there is no iTerm2 or its bundle can't be read. A
+    nightly's third field is a date, which compares above every release."""
+    app = _iterm_app_path()
+    if not app:
+        return None
     try:
-        r = subprocess.run(
-            ["osascript", "-e", 'POSIX path of (path to application id "com.googlecode.iterm2")'],
-            capture_output=True, text=True, timeout=3,
-        )
-        return r.returncode == 0 and r.stdout.strip().endswith(".app/")
-    except Exception as exc:
-        log_error("osascript.app-path", f"{type(exc).__name__}: {exc}")
-        return False
+        with open(app / "Contents" / "Info.plist", "rb") as f:
+            text = str(plistlib.load(f).get("CFBundleShortVersionString") or "")
+    except (OSError, plistlib.InvalidFileException, ValueError) as exc:
+        log_error("iterm.version", f"{type(exc).__name__}: {exc}")
+        return None
+    m = _ITERM_VERSION_RE.match(text)
+    if not m:
+        log_error("iterm.version", f"unreadable version {text!r}")
+        return None
+    return text, (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+
+
+def _iterm_too_old_for_rich(found=None) -> str | None:
+    """Why the installed iTerm2 can't draw a rich tab (NFR-13), or None when it
+    can or its version can't be read. `found` is an `_iterm_version()` the
+    caller already read, which can cost an osascript lookup."""
+    found = found or _iterm_version()
+    if not found or found[1] >= MIN_RICH_ITERM_VERSION:
+        return None
+    want = ".".join(map(str, MIN_RICH_ITERM_VERSION))
+    return (f"iTerm2 {found[0]} is older than {want}, which rich tabs need. Update "
+            f"iTerm2 (iTerm2 → Check for Updates), or turn them off with "
+            f"`beacon config tab.rich off`.")
 
 
 def _hex_to_color_components(hex_str: str) -> dict:
@@ -6129,6 +6192,39 @@ def _iterm_profiles_dir() -> Path:
 
 def _iterm_profile_names() -> set:
     return {BASE_PROFILE_NAME}
+
+
+def _beacon_profile_guid() -> str | None:
+    """The Guid the beacon profile template declares, or None if it can't be read."""
+    try:
+        template = json.loads((PLUGIN_ROOT / "iterm" / "profile.json.template").read_text())
+        return template["Profiles"][0]["Guid"]
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+
+
+def _profile_parent_guid(own: str, written: Path, default) -> str | None:
+    """The profile `beacon` inherits from once it can be iTerm2's default
+    (§6.6): the user's own default. Once `beacon layout` makes `beacon` the
+    default (CLI-18d), the preference names beacon itself, so the parent the
+    profile already carries stands. None leaves the template's parent name,
+    `Default`, to decide: iTerm2 falls back to its default profile for a parent
+    it can't find, which as the default would be beacon itself. `default` is
+    the `Default Bookmark Guid` preference as the caller read it."""
+    if isinstance(default, str) and default and default != own:
+        return default
+    try:
+        current = json.loads(written.read_text())["Profiles"][0]
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+    parent = current.get("Dynamic Profile Parent GUID") if isinstance(current, dict) else None
+    return parent if isinstance(parent, str) and parent and parent != own else None
+
+
+# The template keys only the session-name label needs (TITLE-02, TITLE-03). A
+# rich tab (TITLE-08) leaves both to the parent profile: its label is no title,
+# so Claude Code's title OSC has nothing to overwrite.
+SESSION_NAME_PROFILE_KEYS = ("Allow Title Setting", "Title Components")
 
 
 def install_dynamic_profile() -> tuple[bool, str]:
@@ -6172,6 +6268,20 @@ def install_dynamic_profile() -> tuple[bool, str]:
     if notifications is not None:
         for key in ITERM_ALERT_KEYS:
             base_profile[key] = notifications
+    # TITLE-08: `tab.rich` cascades to iTerm2's own switch for the lines the
+    # template declares. The parent is pinned by Guid whenever `beacon` is or
+    # may become the default (CLI-18d), since as the default a parent named by
+    # `Default` could resolve to itself.
+    rich = _rich_tabs()
+    base_profile["Show Rich Tab Content"] = rich
+    if rich:
+        for key in SESSION_NAME_PROFILE_KEYS:
+            base_profile.pop(key, None)
+    default = (_iterm_prefs() or {}).get("Default Bookmark Guid")
+    if rich or default == base_profile["Guid"]:
+        parent = _profile_parent_guid(base_profile["Guid"], target, default)
+        if parent:
+            base_profile["Dynamic Profile Parent GUID"] = parent
     try:
         target.write_text(json.dumps({"Profiles": [base_profile]}, indent=2))
     except OSError as e:
@@ -6353,6 +6463,9 @@ def apply(state: dict):
     # glyph (TITLE-06). `release` + `blocked` therefore paints a red tab led by
     # 🚀 — a state the merged field could not represent at all.
     color_state = _color_state_for(state)
+    if _rich_tabs():
+        _apply_rich(state, prev, color_state)
+        return
     indent1, indent2 = _tab_indent()
     label_lead = f"{indent1},{indent2}"
     glyph = " " * indent1 + _mode_glyph_for(state)
@@ -6445,6 +6558,73 @@ def apply(state: dict):
         "title_prefix": glyph,
         "label_lead": label_lead,
         "profile": target_profile,
+        "badge_format": badge_format,
+    }
+    write_state("resolved", json.dumps(snapshot, indent=2))
+
+
+def _apply_rich(state: dict, prev: dict, color_state: str) -> None:
+    """`apply` for a rich tab (TITLE-08): the label is the `beacon` profile's
+    rich lines, which read user vars, so nothing here swaps a profile or sets the
+    session name. A window draws the lines of the profile it opened with, which
+    `beacon layout` makes `beacon` (CLI-18d)."""
+    lead = _mode_glyph_for(state)
+    if lead == DEV_TITLE_LEAD:
+        lead = RICH_DEV_TITLE_LEAD
+    label = f"{lead}{state['project']}"
+    # The first rich render of an engagement publishes every slot, so nothing a
+    # previous tenant of the pane (or the session-name label, before `tab.rich`
+    # went on) left behind outlives it; after that a slot goes out on a change.
+    first = not prev.get("rich")
+
+    # RENDER-04 / BADGE-15 / -16, as in `apply`. With no profile swap there is
+    # no wipe to recover from, so the format goes out on a change alone.
+    badge_format = _badge_format_for(state, _badge_enabled())
+    if badge_format != prev.get("badge_format", ""):
+        _cli("badge-format", badge_format)
+    if badge_format:
+        _cli("badge-color", _badge_hex_for(state, color_state))
+    _cli("tab-color", _tab_hex(color_state))
+
+    # The user vars the rich tab lines and the badge interpolate, published in
+    # one process (CLI-12) because a render runs on every hook.
+    #   beacon_label     TITLE-08 line 1, led by TITLE-06's glyph
+    #   beacon_task_line TITLE-08 line 2: the task, or a stood-down mode's note
+    #                    (TITLE-05a), as the HTML the line renders (TITLE-05b);
+    #                    the snapshot keeps the source text, so the diff turns
+    #                    on what resolved rather than on how it renders
+    #   beacon_project   the badge (BADGE-02 / -11 / -12)
+    #   beacon_task      the badge, carrying its own separator so an empty task
+    #                    collapses without a trailing one (BADGE-03)
+    # anchor's iTerm2 review split copies beacon_label (else the shell's
+    # beacon_title) and beacon_task_line onto the pane it selects, by name,
+    # since AppleScript can't list a session's variables: renaming either one
+    # blanks the tab for the length of a review.
+    task_text = state["task"]
+    line_text = state.get("task_nl", task_text)
+    slots = (
+        ("beacon_label", label, "label"),
+        ("beacon_task_line", _title_markup(line_text) if line_text else "", "task_line", line_text),
+        ("beacon_project", state["project"], "project"),
+        ("beacon_task", f" · {task_text}" if task_text else "", "task", task_text),
+    )
+    changed = [f"{name}={value}" for name, value, key, *source in slots
+               if first or (source[0] if source else value) != prev.get(key)]
+    if changed:
+        _cli("uservar-batch", *changed)
+
+    snapshot = {
+        "project": state["project"], "project_provider": state["project_provider"],
+        "task": task_text, "task_provider": state["task_provider"],
+        "task_line": line_text,
+        "mode": state["mode"], "note": state.get("note", ""),
+        "activity": state["activity"],
+        "planning": state.get("planning", False),
+        "pending_attention": state.get("pending_attention", False),
+        "kind": state.get("kind"),
+        "color_state": color_state,
+        "label": label,
+        "rich": True,
         "badge_format": badge_format,
     }
     write_state("resolved", json.dumps(snapshot, indent=2))
@@ -6603,6 +6783,13 @@ def _disengage() -> None:
     _cli("clear")
     if caller_badge:
         _cli("badge-format", _badge_format_for({}, _badge_enabled()))
+    if _rich_tabs():
+        # Unset, not blanked: rich line 1 reads `beacon_label` while it is set
+        # and the shell's `beacon_title` once it isn't (TITLE-08), which is what
+        # hands the pane's label back to the shell.
+        _cli("uservar", "beacon_label")
+        _cli("uservar-batch", "beacon_task_line=", "beacon_project=", "beacon_task=")
+        return
     # Hand the name back to the interactive template (TITLE-04) *before* blanking
     # the badge user vars. Order is load-bearing: the vars are
     # everything TITLE_FORMAT interpolates, so a pane left on the managed template
@@ -8231,7 +8418,8 @@ def _save_tab_config(data: dict, tab: dict) -> None:
 def _tab_settings() -> list[tuple[str, object]]:
     """Each tab setting's `config` name and effective value, in listing order."""
     indent = _tab_indent()
-    return [("tab.style", _tab_style()),
+    return [("tab.rich", _on_off(_rich_tabs())),
+            ("tab.style", _tab_style()),
             ("tab.look", _tab_look()),
             ("tab.indent.1", indent[0]),
             ("tab.indent.2", indent[1]),
@@ -8247,10 +8435,58 @@ def _config_tab(values: list[str]) -> None:
         return
     if [v.strip().lower() for v in values] != ["reset"]:
         sys.exit("usage: beacon config tab [reset]")
+    was_rich = _rich_tabs()
     data = _config_for_edit()
     _save_tab_config(data, {})
     print(f"tab settings reset to their defaults (in {_config_file()})")
     print("Tabs repaint on their next hook.")
+    if was_rich:
+        _apply_rich_tabs()
+    _offer_layout_restart()
+
+
+def _apply_rich_tabs() -> None:
+    """After `tab.rich` changes, cascade it to the `beacon` profile's own switch
+    (TITLE-08), which iTerm2 reloads live, and say what else the change takes."""
+    rich = _rich_tabs()
+    if not _is_iterm_installed():
+        print("iTerm2 not detected, so there is no profile to apply it to.")
+        return
+    ok, msg = install_dynamic_profile()
+    if not ok:
+        sys.exit(msg)
+    print(f"✓ {msg}")
+    too_old = _iterm_too_old_for_rich() if rich else None
+    if too_old:
+        print(_color("31", f"! {too_old}"))
+    print("Run `exec zsh` in open shells so they pick it up. " + (
+        "iTerm2 draws a window's rich lines from the profile it opened with, so "
+        "windows opened before beacon becomes the default profile show none; "
+        "open new ones." if rich else
+        "Engaged panes take the session-name label back on their next hook."))
+
+
+def _config_tab_rich(values: list[str]) -> None:
+    """`tab.rich` reads, sets, or resets whether the tab label is drawn as rich
+    tab lines (TITLE-08), then applies it to the profile and the layout."""
+    usage = "usage: beacon config tab.rich [on | off | reset]"
+    if not values:
+        print(_on_off(_rich_tabs()))
+        return
+    if len(values) != 1:
+        sys.exit(usage)
+    value = values[0].strip().lower()
+    if value not in ("on", "off", "reset"):
+        sys.exit(usage)
+    data = _config_for_edit()
+    tab = _tab_config_for_edit(data)
+    if value == "reset":
+        tab.pop("rich", None)
+    else:
+        tab["rich"] = value == "on"
+    _save_tab_config(data, tab)
+    print(f"tab.rich: {_on_off(_rich_tabs())} (in {_config_file()})")
+    _apply_rich_tabs()
     _offer_layout_restart()
 
 
@@ -8538,6 +8774,8 @@ def cmd_config(args):
         _config_tab(args.values)
     elif args.setting == "tab.style":
         _config_tab_style(args.values)
+    elif args.setting == "tab.rich":
+        _config_tab_rich(args.values)
     elif args.setting == "tab.look":
         _config_tab_look(args.values)
     elif args.setting == "tab.indent":
@@ -8619,6 +8857,8 @@ _DOCTOR_ADVICE = {
     "config.tab.style": f"`tab.style` in {_config_file()} names no tab style beacon "
                         f"knows ({', '.join(TAB_STYLES)}), so tabs paint with the "
                         f"{DEFAULT_TAB_STYLE} weights.",
+    "config.tab.rich": f"`tab.rich` in {_config_file()} isn't true or false, so the tab "
+                       "label rides the session name. `beacon config tab.rich reset` clears it.",
     "config.tab.look": f"`tab.look` in {_config_file()} is neither "
                        f"{' nor '.join(TAB_LOOKS)}, so tabs paint the {DEFAULT_TAB_LOOK} look. "
                        f"`beacon config tab.look {DEFAULT_TAB_LOOK}` rewrites it.",
@@ -8849,7 +9089,11 @@ def _doctor_checks() -> list[dict]:
         add("iTerm2", "adapter", _DOCTOR_OK,
             "not installed — sessions view only, which is a supported setup")
     else:
-        add("iTerm2", "installed", _DOCTOR_OK, "yes")
+        rich = _rich_tabs()
+        version = _iterm_version()
+        too_old = _iterm_too_old_for_rich(version) if rich else None
+        add("iTerm2", "installed", _DOCTOR_BAD if too_old else _DOCTOR_OK,
+            too_old or (version[0] if version else "yes"))
         running = _is_iterm_running()
         add("iTerm2", "running", _DOCTOR_OK if running else _DOCTOR_WARN,
             "yes" if running else "no — the adapter has nothing to paint")
@@ -8864,6 +9108,16 @@ def _doctor_checks() -> list[dict]:
             live = _doctor_profiles_shadowed(profiles, want)
             if live:
                 add("iTerm2", "profiles live", *live)
+        if rich:
+            # CLI-18d: a window draws the rich tab lines of the profile it
+            # opened with, so a default other than beacon leaves new windows
+            # unlabelled.
+            default = (_iterm_prefs() or {}).get("Default Bookmark Guid")
+            is_ours = default == _beacon_profile_guid()
+            add("iTerm2", "default profile", _DOCTOR_OK if is_ours else _DOCTOR_WARN,
+                BASE_PROFILE_NAME if is_ours
+                else f"another profile, so new windows draw no rich tab label — run "
+                     f"`{LAYOUT_COMMAND} --write`")
         if running:
             guid = read_state("iterm_session_id")
             if not guid:
@@ -8883,7 +9137,11 @@ def _doctor_checks() -> list[dict]:
                     else f"{guid} not reachable via Apple Events ({why})")
         look = _tab_look()
         value, problem = _claude_status_env(CLAUDE_SETTINGS)
-        if problem:
+        if rich:
+            off = _claude_status_off()
+            add("iTerm2", "status reports", _DOCTOR_WARN if off else _DOCTOR_OK,
+                off or "Claude Code reports its status to the rich tab")
+        elif problem:
             add("iTerm2", "tab look", _DOCTOR_WARN, problem)
         elif _claude_status_agrees(look, value):
             add("iTerm2", "tab look", _DOCTOR_OK,
@@ -9023,6 +9281,22 @@ def _claude_status_agrees(look: str, value) -> bool:
     return value == "1" if look == "legacy" else value is None
 
 
+def _claude_status_off() -> str | None:
+    """RENDER-06c: why Claude Code's OSC 7501 status reports won't reach a rich
+    tab, or None when they will. iTerm2 colors rich line 2 with them (TITLE-08),
+    and `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` is the one switch Claude Code reads
+    for them, which the legacy tab look sets. The file is the user's, so this
+    reports and leaves it alone."""
+    value, problem = _claude_status_env(CLAUDE_SETTINGS)
+    if problem:
+        return problem
+    if value is None:
+        return None
+    return (f"{CLAUDE_SETTINGS} sets env.{PROGRAM_STATUS_ENV}, which turns off the "
+            "status Claude Code reports to the tab, so the rich task line stays gray; "
+            "remove it there (or `beacon config tab.look modern`), then restart the session")
+
+
 def _sync_claude_status(look: str, settings: Path | None = None,
                         explicit: bool = False) -> None:
     """RENDER-06b: make Claude Code's OSC 7501 status reports follow `tab.look`.
@@ -9123,7 +9397,18 @@ def cmd_install(_args):
     warning = _render_shadowed_warning() if ok else None
     if warning:
         print(_color("33", f"  ! {warning}"))
-    _sync_claude_status(_tab_look())
+    if _rich_tabs():
+        # NFR-13: an older iTerm2 ignores the rich-content keys, so the profile
+        # it just loaded draws no label at all. The user opted in, so say so
+        # rather than choose the session-name label for them.
+        too_old = _iterm_too_old_for_rich()
+        if too_old:
+            print(_color("31", f"  ! {too_old}"))
+        off = _claude_status_off()
+        if off:
+            print(_color("33", f"  ! {off}"))
+    else:
+        _sync_claude_status(_tab_look())
     print()
     layout_drifted = False
     if not layout_step:
@@ -9473,13 +9758,14 @@ def cmd_hook(args):
         # This is not a mode-beats-activity precedence rule (RES-06): the two
         # axes stay independent, and what is dropped is one uninformative
         # observation, not the activity axis losing an argument to the mode.
-        # HOOK-03f: under the modern look, iTerm2 already shows a finished turn
-        # as Claude's green `done` until the user types, so the idle timer adds
-        # nothing to an iTerm2 pane but red. Outside iTerm2 there is no tab
-        # showing `done`, so the observation still counts there.
+        # HOOK-03f: under the modern look, and on a rich tab, iTerm2 already
+        # shows a finished turn as Claude's green `done` until the user types,
+        # so the idle timer adds nothing to an iTerm2 pane but red. Outside
+        # iTerm2 there is no tab showing `done`, so the observation still counts.
         quiet_idle = kind == IDLE_NOTIFICATION and (
             _mode_stood_down(read_mode()[0])
-            or (_tab_look() == "modern" and read_state("iterm_session_id")))
+            or ((_rich_tabs() or _tab_look() == "modern")
+                and read_state("iterm_session_id")))
         if quiet_idle:
             if not stale_block:
                 return
@@ -9548,9 +9834,10 @@ def cmd_hook(args):
     # while Claude holds the pane, and swaps are covered in apply()), so a flag
     # keeps this off every subsequent turn — an Apple Event is too costly to
     # spend per turn for a launch-only race. A fresh start / disengage clears the
-    # flag so the next engagement re-arms it.
+    # flag so the next engagement re-arms it. A rich tab (TITLE-08) sets no
+    # session name, so there is nothing to reclaim.
     if (event in ("UserPromptSubmit", "Stop")
-            and not read_state("title_reasserted")):
+            and not read_state("title_reasserted") and not _rich_tabs()):
         _set_session_title()
         write_state("title_reasserted", "1")
 
@@ -9680,17 +9967,17 @@ def _build_parser() -> "argparse.ArgumentParser":
                     help="comma-separated setting keys to write, skipping the drift check")
 
     sp = sub.add_parser("config",
-                        help="show or change the user config: tab.style, tab.look, tab.indent, "
+                        help="show or change the user config: tab.rich, tab.style, tab.look, tab.indent, "
                              "tab.font-size, tab.vertical-padding, pane-title-bar, "
                              "iterm-notifications, auto-pause, origins, stack-order")
     sp.add_argument("setting", nargs="?",
-                    choices=("tab", "tab.style", "tab.look", "tab.indent", "tab.indent.1",
+                    choices=("tab", "tab.rich", "tab.style", "tab.look", "tab.indent", "tab.indent.1",
                              "tab.indent.2", "tab.font-size", "tab.vertical-padding",
                              "pane-title-bar", "iterm-notifications", "auto-pause", "origins",
                              "stack-order"),
                     help="the setting to read or change (default: show them all)")
     sp.add_argument("values", nargs="*", metavar="VALUE",
-                    help="tab: reset; tab.style: minimal|compact|regular; "
+                    help="tab: reset; tab.rich: on | off | reset; tab.style: minimal|compact|regular; "
                          "tab.look: modern|legacy; tab.indent: reset; "
                          "tab.indent.1, tab.indent.2: <spaces> | reset; "
                          "tab.font-size, tab.vertical-padding: <points> | reset; "
