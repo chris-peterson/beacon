@@ -24,8 +24,8 @@ fi
 # wouldn't be visible there.
 typeset -g _BEACON_SCRIPT="${0:A:h:h}/scripts/beacon"
 
-# Source-time answers that need the plugin's own resolution: the data dir and
-# the opt-in badge gate. Asking python for them costs an interpreter startup each,
+# Source-time answers that need the plugin's own resolution: the data dir, the
+# opt-in badge gate, and whether the tab is drawn as rich lines. Asking python for them costs an interpreter startup each,
 # on every new terminal — the largest single item in this file's budget,
 # spent on values that change only when the user edits a config. So cache the
 # block and regenerate it only when an input changed. Every test below is a
@@ -81,8 +81,10 @@ fi
 # sizing.
 # beacon is not iTerm2's default profile, so interactive panes activate it
 # here; Claude panes do it at SessionStart. A non-iTerm terminal silently
-# ignores the sequence.
-printf '\e]1337;SetProfile=beacon\a' > /dev/tty
+# ignores the sequence. With rich tabs on (TITLE-08) beacon *is* the default
+# profile, and a switch couldn't reach the rich lines anyway: iTerm2 draws them
+# from the profile the window opened with.
+[[ -n "$_BEACON_RICH_TABS" ]] || printf '\e]1337;SetProfile=beacon\a' > /dev/tty
 # Badge (BADGE-15): opt-in, off by default — the tab (color + two-line
 # identity) carries the identity now, so the badge is redundant in a tabs
 # workflow. Emit its format only when the user config turns it on
@@ -193,7 +195,10 @@ mkdir -p "$_BEACON_CACHE_DIR"
 # shell Claude builds on its first Bash call sources this file with a terminal,
 # and while two installs run at once the data dir it resolves can be the other
 # install's, which holds no marker for this pane.
-if [[ -n "$ITERM_SESSION_ID" && -z "${CLAUDECODE:-}" ]]; then
+#
+# A rich tab (TITLE-08) reads `beacon_title` from the profile's own line 1, so
+# with rich tabs on the session name is left to the user and Claude Code.
+if [[ -n "$ITERM_SESSION_ID" && -z "${CLAUDECODE:-}" && -z "$_BEACON_RICH_TABS" ]]; then
   {
     _beacon_marker="${_BEACON_CACHE_DIR}/engaged-${ITERM_SESSION_ID##*:}"
     [[ -e "$_beacon_marker" ]] || \

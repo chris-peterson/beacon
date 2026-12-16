@@ -3635,6 +3635,8 @@ beacon leaves the reports to iTerm2 and decides how its tab shares the strip wit
 - **modern** (the default) leaves Claude Code's reports on and paints a dark fill for iTerm2's status colors to read on. A finished turn's task line stays green until you've looked at it, then turns gray.
 - **legacy** turns Claude Code's reports off with `CLAUDE_CODE_DISABLE_TERMINAL_TITLE`, and the tab is beacon's color alone.
 
+With [rich tabs](/iterm/layout?id=rich-tabs-preview) on, line 2 of every beacon tab is drawn in the session's `statusColor` and the tab takes the modern fill, whatever the look. The status word gets no line of its own, since the dot and the color already say it. The reports have to be on for line 2 to take a color, so `beacon install` and `beacon doctor` warn while `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` is set.
+
 iTerm2's status colors are fixed, and no iTerm2 setting hides the dot. The ring around a blocked dot marks whichever status sits first in iTerm2's Status Priority list, which is `waiting` unless you reorder it.
 
 ## Security

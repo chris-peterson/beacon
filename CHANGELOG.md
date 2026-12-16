@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased
+
+### Preview: draw the tab label with iTerm2's rich tab content
+
+iTerm2 3.7.10 can draw a tab as a stack of lines that a profile declares.
+beacon can now draw its label that way, as an opt-in preview. It's off by
+default: your tabs look exactly as they did in 3.1 until you turn it on.
+
+```
+beacon config tab.rich on
+```
+
+With it on, each beacon tab shows:
+
+1. the mode glyph and the project,
+2. the task, or a paused session's note, in the color of Claude Code's own
+   status (orange while working, blue while waiting on you, green once done).
+
+The label comes from the `beacon` profile and updates as beacon publishes its
+values, so Claude Code's `/rename`, its auto-title, and its title updates
+never touch it, and beacon leaves the session name and the window title to
+your profile and Claude Code. A plain shell's tab shows its project, or the
+directory when it's outside one, as before.
+
+Turning it on:
+
+- Needs iTerm2 3.7.10 or later. `beacon install` and `beacon doctor` say so
+  on an older one.
+- Re-renders the `beacon` profile at once, and offers to apply the layout:
+  iTerm2 draws a window's rich lines from the profile the window opened with,
+  so the layout makes `beacon` your default profile. It inherits everything
+  from the profile that was your default before, so new windows look the same
+  apart from the tab lines.
+- Run `exec zsh` in open shells, and open new windows: a window opened before
+  `beacon` became the default shows no rich lines.
+- `tab.look`, `tab.indent`, `tab.vertical-padding`, and `pane-title-bar` don't
+  apply while it's on, and the layout stops recommending the tab-height,
+  HTML-title, pane-title-bar, and window-name settings they relied on. The
+  task line takes its color from Claude Code's status reports, so `install`
+  and `doctor` warn if `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` (which the legacy
+  look writes) turns them off.
+
+`beacon config tab.rich off` goes back to the session-name label; engaged
+panes pick it up on their next hook. The preview still has some catching up to
+do on the label 3.1 draws, and the plan is to make it the default in the next
+minor release.
+
 ## 3.1.0
 
 ### The web button opens a group from a directory of clones

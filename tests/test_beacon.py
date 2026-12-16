@@ -61,6 +61,14 @@ def _uservar_emits(calls, slot):
     return [c for c in calls if c[:2] == ("uservar", slot)]
 
 
+def _no_iterm_prefs(test: unittest.TestCase, beacon) -> None:
+    """Keep the developer's own iTerm2 preferences out of a test: the profile
+    write reads the default profile from them (§6.6)."""
+    patcher = mock.patch.object(beacon, "_iterm_prefs", return_value={})
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
 # The install-time placeholder values a test renders the profile template with.
 # Kept in one place so a new placeholder is added once rather than in each test
 # that parses the profile — an unsubstituted `__BEACON_*__` still parses as JSON,
@@ -100,6 +108,7 @@ class BeaconTest(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        _no_iterm_prefs(self, self.beacon)
 
         # The pane badge is opt-in and off by default (BADGE-15); these tests
         # exercise the render's badge-painting capability, so enable it here.
@@ -1033,7 +1042,7 @@ class ConfigCommand(BeaconTest):
         self.assertEqual(self.beacon._tab_vertical_padding(), 0)
         self._run("tab.vertical-padding", "12")
         self.assertEqual(self._saved()["tab"], {"vertical_padding": 12})
-        self.assertEqual(self.beacon._layout_args()[-4:-2], ["--tab-vertical-padding", "12"])
+        self.assertEqual(self.beacon._layout_args()[-6:-4], ["--tab-vertical-padding", "12"])
         self._run("tab.vertical-padding", "20")
         self._run("tab.vertical-padding", "reset")
         self.assertNotIn("tab", self._saved())
@@ -1054,11 +1063,11 @@ class ConfigCommand(BeaconTest):
 
     def test_pane_title_bar_is_set_reset_and_passed_to_the_layout(self):
         self.assertFalse(self.beacon._pane_title_bar())
-        self.assertEqual(self.beacon._layout_args()[-2:], ["--pane-title-bar", "off"])
+        self.assertEqual(self.beacon._layout_args()[-4:], ["--pane-title-bar", "off", "--rich-tabs", "off"])
         self._run("pane-title-bar", "on")
         self.assertIs(self._saved()["pane_title_bar"], True)
         self.assertNotIn("tab", self._saved())
-        self.assertEqual(self.beacon._layout_args()[-2:], ["--pane-title-bar", "on"])
+        self.assertEqual(self.beacon._layout_args()[-4:], ["--pane-title-bar", "on", "--rich-tabs", "off"])
         self.assertIn("pane-title-bar", self._run().split())
         self._run("pane-title-bar", "reset")
         self.assertNotIn("pane_title_bar", self._saved())
@@ -1082,7 +1091,7 @@ class ConfigCommand(BeaconTest):
         self._run("tab.indent.2", "6")
         self._run("tab.vertical-padding", "8")
         listed = self._run("tab").split()
-        self.assertEqual(listed, ["tab.style", "regular", "tab.look", "modern", "tab.indent.1", "3",
+        self.assertEqual(listed, ["tab.rich", "off", "tab.style", "regular", "tab.look", "modern", "tab.indent.1", "3",
                                   "tab.indent.2", "6", "tab.font-size", "18",
                                   "tab.vertical-padding", "8"])
         self._run("tab", "reset")
@@ -1559,6 +1568,7 @@ class ModeProfileDerivation(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.beacon = _load_beacon(Path(self._tmp.name))
+        _no_iterm_prefs(self, self.beacon)
         self.addCleanup(self._tmp.cleanup)
         self._home = tempfile.TemporaryDirectory()
         self.addCleanup(self._home.cleanup)
@@ -2049,13 +2059,13 @@ class CustomizableButtons(unittest.TestCase):
 
     def test_layout_audits_by_default(self):
         seen = self._layout()
-        self.assertEqual(seen["cmd"][-9:], ["configure", "--tab-style", "minimal", "--tab-font-size", "16", "--tab-vertical-padding", "0", "--pane-title-bar", "off"])
+        self.assertEqual(seen["cmd"][-11:], ["configure", "--tab-style", "minimal", "--tab-font-size", "16", "--tab-vertical-padding", "0", "--pane-title-bar", "off", "--rich-tabs", "off"])
         self.assertNotIn("--write", seen["cmd"])
 
     def test_layout_passes_its_flags_through(self):
         seen = self._layout(write=True, yes=True, keys="HideTab,TabViewType")
-        self.assertEqual(seen["cmd"][-13:],
-                         ["configure", "--tab-style", "minimal", "--tab-font-size", "16", "--tab-vertical-padding", "0", "--pane-title-bar", "off",
+        self.assertEqual(seen["cmd"][-15:],
+                         ["configure", "--tab-style", "minimal", "--tab-font-size", "16", "--tab-vertical-padding", "0", "--pane-title-bar", "off", "--rich-tabs", "off",
                           "--write", "--yes", "--keys", "HideTab,TabViewType"])
 
     def test_layout_tells_the_cli_which_command_to_advertise(self):
@@ -2885,6 +2895,7 @@ class ProfileBindsNoKeys(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
         self.beacon = _load_beacon(self.home / "data")
+        _no_iterm_prefs(self, self.beacon)
 
     def test_a_rewrite_drops_the_switcher_keys(self):
         profiles = self.home / "DynamicProfiles"
@@ -5531,7 +5542,7 @@ class InstallGating(unittest.TestCase):
         # nothing can confirm a restart, so the layout is queued for the next
         # time iTerm2 quits rather than skipped.
         out, calls = self._run_install_with_layout(audit_rc=1, tty=False)
-        self.assertIn(["configure", "--defer", "--tab-style", "minimal", "--tab-font-size", "16", "--tab-vertical-padding", "0", "--pane-title-bar", "off"], calls)
+        self.assertIn(["configure", "--defer", "--tab-style", "minimal", "--tab-font-size", "16", "--tab-vertical-padding", "0", "--pane-title-bar", "off", "--rich-tabs", "off"], calls)
         self.assertFalse(any("--write" in c for c in calls),
                          "a write needs a terminal to confirm the restart on")
 
@@ -5539,7 +5550,7 @@ class InstallGating(unittest.TestCase):
         out, calls = self._run_install_with_layout(audit_rc=0)
         self.assertIn("no iTerm2 restart required", out)
         self.assertNotIn("DEFERRED", out)
-        self.assertEqual(calls, [["configure", "--tab-style", "minimal", "--tab-font-size", "16", "--tab-vertical-padding", "0", "--pane-title-bar", "off"]],
+        self.assertEqual(calls, [["configure", "--tab-style", "minimal", "--tab-font-size", "16", "--tab-vertical-padding", "0", "--pane-title-bar", "off", "--rich-tabs", "off"]],
                          "An aligned layout must not be written again")
 
     def test_a_drifted_layout_is_applied_not_just_reported(self):
@@ -5547,8 +5558,8 @@ class InstallGating(unittest.TestCase):
         # as advice they stayed drifted — the closing line read as "nothing left
         # to do" beneath a report saying otherwise.
         out, calls = self._run_install_with_layout(audit_rc=1, write_rc=0)
-        self.assertEqual(calls, [["configure", "--tab-style", "minimal", "--tab-font-size", "16", "--tab-vertical-padding", "0", "--pane-title-bar", "off"],
-                                 ["configure", "--write", "--tab-style", "minimal", "--tab-font-size", "16", "--tab-vertical-padding", "0", "--pane-title-bar", "off"]],
+        self.assertEqual(calls, [["configure", "--tab-style", "minimal", "--tab-font-size", "16", "--tab-vertical-padding", "0", "--pane-title-bar", "off", "--rich-tabs", "off"],
+                                 ["configure", "--write", "--tab-style", "minimal", "--tab-font-size", "16", "--tab-vertical-padding", "0", "--pane-title-bar", "off", "--rich-tabs", "off"]],
                          "Drift must be offered for writing, after the audit table")
         self.assertIn("no iTerm2 restart required", out)
 
@@ -5557,7 +5568,7 @@ class InstallGating(unittest.TestCase):
         # already landed, so declining is a complete answer — install reports the
         # layout as outstanding and names the command, rather than erroring.
         out, calls = self._run_install_with_layout(audit_rc=1, write_rc=1)
-        self.assertIn(["configure", "--write", "--tab-style", "minimal", "--tab-font-size", "16", "--tab-vertical-padding", "0", "--pane-title-bar", "off"], calls)
+        self.assertIn(["configure", "--write", "--tab-style", "minimal", "--tab-font-size", "16", "--tab-vertical-padding", "0", "--pane-title-bar", "off", "--rich-tabs", "off"], calls)
         self.assertNotIn("no iTerm2 restart required", out)
         self.assertIn("need an iTerm2 restart", out)
         self.assertIn("beacon layout --write", out)
@@ -5595,7 +5606,7 @@ class LayoutRestartOffer(BeaconTest):
         return buf.getvalue(), [c[1:] for c in calls]
 
     LAYOUT = ["--tab-style", "minimal", "--tab-font-size", "16",
-              "--tab-vertical-padding", "0", "--pane-title-bar", "off"]
+              "--tab-vertical-padding", "0", "--pane-title-bar", "off", "--rich-tabs", "off"]
 
     def test_yes_restarts_iterm2_with_the_layout(self):
         out, calls = self._offer(answer="y")
@@ -8366,7 +8377,7 @@ class ConfigureLayoutAudit(unittest.TestCase):
         with mock.patch("subprocess.run", side_effect=fake_run), \
                 contextlib.redirect_stdout(buf), \
                 self.assertRaises(SystemExit) as cm:
-            self.iterm.cmd_configure(types.SimpleNamespace(write=False, yes=False, keys=None, tab_style="minimal", tab_font_size=16, tab_vertical_padding=0, pane_title_bar="off"))
+            self.iterm.cmd_configure(types.SimpleNamespace(write=False, yes=False, keys=None, tab_style="minimal", tab_font_size=16, tab_vertical_padding=0, pane_title_bar="off", rich_tabs="off"))
         return cm.exception.code, buf.getvalue()
 
     def _aligned(self):
@@ -8495,9 +8506,9 @@ class ConfigureLayoutAudit(unittest.TestCase):
 
     def test_pane_title_bar_reaches_the_restart_helper(self):
         args = types.SimpleNamespace(tab_style="minimal", tab_font_size=16,
-                                     tab_vertical_padding=0, pane_title_bar="on")
-        self.assertEqual(self.iterm._layout_flags(args)[-2:], ["--pane-title-bar", "on"])
-        self.assertIs(self.iterm._layout_options(args)[-1], True)
+                                     tab_vertical_padding=0, pane_title_bar="on", rich_tabs="off")
+        self.assertEqual(self.iterm._layout_flags(args)[-4:], ["--pane-title-bar", "on", "--rich-tabs", "off"])
+        self.assertIs(self.iterm._layout_options(args)[-2], True)
         with mock.patch.object(self.iterm, "cmd_configure") as configure:
             self.iterm.main(["configure", *self.iterm._layout_flags(args)])
         self.assertEqual(configure.call_args.args[0].pane_title_bar, "on")
@@ -8583,7 +8594,7 @@ class ConfigureLayoutDefer(unittest.TestCase):
         self.pidfile = pidfile
 
     def _args(self):
-        return types.SimpleNamespace(tab_style="minimal", tab_font_size=16, tab_vertical_padding=0, pane_title_bar="off", defer=True, write=False)
+        return types.SimpleNamespace(tab_style="minimal", tab_font_size=16, tab_vertical_padding=0, pane_title_bar="off", rich_tabs="off", defer=True, write=False)
 
     def _drift(self):
         return list(self.iterm.RECOMMENDED_LAYOUT)
@@ -8651,7 +8662,7 @@ class ConfigureLayoutWrite(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def _args(self, **kw):
-        return types.SimpleNamespace(**{"write": True, "yes": True, "keys": None, "tab_style": "minimal", "tab_font_size": 16, "tab_vertical_padding": 0, "pane_title_bar": "off", **kw})
+        return types.SimpleNamespace(**{"write": True, "yes": True, "keys": None, "tab_style": "minimal", "tab_font_size": 16, "tab_vertical_padding": 0, "pane_title_bar": "off", "rich_tabs": "off", **kw})
 
     @staticmethod
     def _fake_run(calls, running: bool):
@@ -8704,7 +8715,7 @@ class ConfigureLayoutWrite(unittest.TestCase):
             self.iterm.cmd_configure(self._args(keys="HTMLTabTitles"))
         self.assertEqual(len(popen), 1)
         helper = popen[0][-1]
-        self.assertIn("configure --write --yes --tab-style minimal --tab-font-size 16 --tab-vertical-padding 0 --pane-title-bar off --keys", helper)
+        self.assertIn("configure --write --yes --tab-style minimal --tab-font-size 16 --tab-vertical-padding 0 --pane-title-bar off --rich-tabs off --keys", helper)
         self.assertIn("HTMLTabTitles", helper)
         self.assertNotIn("pgrep", helper,
                          "the helper would fall through before iTerm2 finished quitting")
@@ -8924,7 +8935,7 @@ class LayoutAdviceNamesTheFrontDoor(unittest.TestCase):
                 mock.patch.dict(os.environ, {"BEACON_LAYOUT_COMMAND": "beacon layout"}), \
                 contextlib.redirect_stdout(buf), \
                 self.assertRaises(SystemExit):
-            self.iterm.cmd_configure(types.SimpleNamespace(write=False, yes=False, keys=None, tab_style="minimal", tab_font_size=16, tab_vertical_padding=0, pane_title_bar="off"))
+            self.iterm.cmd_configure(types.SimpleNamespace(write=False, yes=False, keys=None, tab_style="minimal", tab_font_size=16, tab_vertical_padding=0, pane_title_bar="off", rich_tabs="off"))
         self.assertIn("beacon layout --write", buf.getvalue())
         self.assertNotIn("beacon-iterm", buf.getvalue())
 
@@ -9377,6 +9388,8 @@ class ItermHandleGuard(unittest.TestCase):
         self.beacon.write_state("iterm_session_id", self.INJECTION)
         with mock.patch.object(self.beacon, "_is_iterm_installed", return_value=True), \
                 mock.patch.object(self.beacon, "_is_iterm_running", return_value=True), \
+                mock.patch.object(self.beacon, "_iterm_version",
+                                  return_value=("3.7.10", (3, 7, 10))), \
                 mock.patch.object(self.beacon.subprocess, "run",
                                   return_value=mock.Mock(returncode=0, stdout="", stderr="")) as run:
             checks = self.beacon._doctor_checks()
@@ -9402,6 +9415,7 @@ class ProfilesShadowedBySavedCopies(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.beacon = _load_beacon(Path(tmp.name))
+        _no_iterm_prefs(self, self.beacon)
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
         patcher = mock.patch("pathlib.Path.home", return_value=Path(home.name))
@@ -10393,6 +10407,7 @@ class InstallFreshness(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.beacon = _load_beacon(Path(tmp.name))
+        _no_iterm_prefs(self, self.beacon)
 
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)

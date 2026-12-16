@@ -155,6 +155,40 @@ beacon config tab.look modern
 
 The switch writes `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` in `~/.claude/settings.json`, which Claude Code reads at launch, so restart running sessions to move them over. If something else manages that file and overwrites it, `beacon doctor` says so.
 
+### Rich tabs (preview)
+
+iTerm2 3.7.10 introduced **rich tab content**: a tab drawn as a stack of lines, each one a profile declares and iTerm2 redraws as the values it reads change. beacon can draw its label that way instead of through the session name. It's off by default while it catches up with the label described above, and we aim to make it the default in the next minor release. To try it:
+
+```bash
+beacon config tab.rich on
+beacon config tab.rich off
+```
+
+With rich tabs on, each beacon tab shows two lines:
+
+1. **The project**, led by the mode's glyph. A plain shell's tab shows its project here too, or its directory when it's outside one.
+2. **The task**, or on a parked or finished session, its note, drawn in the color of Claude Code's status (the task-line column of the [table above](#tab-look)). It collapses when there is neither. `**bold**` and `*italic*` in a task render as such.
+
+Claude's status has no line of its own: the dot and the task's color already say it, and a shorter tab fits more of the strip on screen. The tab's fill is the modern look's dark fill whatever `tab.look` says, since the task line takes Claude's color. A session with no mode starts flush, with no leading space.
+
+Because the lines come from the `beacon` profile and read values beacon publishes, beacon sets no session name and no window title while rich tabs are on. Claude Code's `/rename`, its auto-title, and its title updates go back to what your own profile makes of them, and none of them touch the label.
+
+Turning it on does three things:
+
+- **Re-renders the `beacon` profile** with iTerm2's *Show rich tab content* switched on, which iTerm2 reloads live. `off` switches it back.
+- **Makes `beacon` your default profile**, through the [layout](#recommended-layout), which asks whether to restart iTerm2 now or at your next quit. iTerm2 draws a window's tab lines from the profile the window was **opened** with, not from whichever profile its panes run later, so a runtime switch can't reach them. The `beacon` profile inherits everything else from the profile that was your default before it: your colors, font, keys, and command are unchanged.
+- **Drops the layout settings that only fit a two-line session name**: the tab heights, HTML tab titles, the per-pane title bar, and the window name atop the tabs. The tab's height follows from its lines and the font size.
+
+Some things follow from that:
+
+- **It needs iTerm2 3.7.10 or later.** An older iTerm2 ignores the rich-content keys and draws no label at all, so `install` and `doctor` name the version you have and the one you need. Update iTerm2 (iTerm2 › Check for Updates…), or turn rich tabs off.
+- **Open new windows after the switch.** A window opened earlier keeps the profile it opened with and shows none of beacon's lines until you replace it. Run `exec zsh` in open shells so they pick up the change.
+- **Picking another default turns the lines off.** Settings › Profiles › Set as Default works as always; `beacon layout` then reports the default as drift, and `beacon doctor` warns that new windows won't show beacon's lines.
+- **`tab.look`, `tab.indent`, `tab.vertical-padding`, and `pane-title-bar` don't apply** while it's on. They tune the session-name label and are kept for when you turn rich tabs off.
+- **The task line needs Claude's status reports.** If `~/.claude/settings.json` sets `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` in its `env` block (the legacy look writes it), Claude sends none and the line stays gray; `install` and `doctor` say so. Remove the key, or run `beacon config tab.look modern`, then restart your Claude sessions.
+
+`beacon config tab.rich off` hands each engaged pane back to the session-name label on its next hook. `beacon` stays your default profile, which is harmless with rich tabs off: plain panes switch into it anyway.
+
 ### Turning the badge on
 
 beacon can also paint an iTerm2 **badge**: the large project/task overlay in the pane's top-right corner. It's off by default, because the tab already carries the same two values and its color says the same thing. If you work in one window at a time rather than a strip of tabs, the badge is the bigger target: it's the one surface large enough to read in Mission Control / Exposé. Turn it on in `~/.config/beacon/config.json`:
@@ -238,7 +272,7 @@ beacon's profile carries no key mappings of its own, so the keys you mapped in y
 
 beacon paints the tab's color and label. Everything else belongs to Claude Code, your own profile, or other tools, and beacon leaves it alone: the terminal foreground, the cursor color and shape, the tab title, and the pane background, in every mode. Those are your colors, not beacon's: its profile inherits from the iTerm2 profile named `Default`. The behavior it does change, such as where a split opens, is listed under [Settings by surface](#settings-by-surface).
 
-The window title is the one surface it *did* take over: beacon sets the session name, so a `/rename`d Claude session keeps its project in Mission Control, ⌘\`, and the Dock. The `beacon` profile turns off iTerm2's honoring of terminal-set titles to make that stick, so Claude Code's own title doesn't show.
+The window title is the one surface it *did* take over: beacon sets the session name, so a `/rename`d Claude session keeps its project in Mission Control, ⌘\`, and the Dock. The `beacon` profile turns off iTerm2's honoring of terminal-set titles to make that stick, so Claude Code's own title doesn't show. With [rich tabs](#rich-tabs-preview) on, beacon hands both back: a window's title is whatever your profile and Claude Code make it.
 
 ## iTerm2's Claude Code integration
 
@@ -247,6 +281,7 @@ iTerm2 offers its own Claude Code integration (**iTerm2 → Install Claude Code 
 | Piece | Why skip it |
 |---|---|
 | Session Status toolbelt | It lists each session's state in a side panel, which the tab strip already shows in color, and it shows beacon's `<b>` tag as text. |
+| Rich tab setup step | It turns on iTerm2's own rich tab lines for a profile. With [rich tabs](#rich-tabs-preview) on, beacon's profile declares its own, and as the default profile it's the one new windows use. |
 | Workgroup bar: Diff | In iTerm2 3.7.7 the diff session exits at once with `fatal: difftool requires worktree or --no-index`. |
 | Workgroup bar: Code Review | It opens a separate review session that doesn't connect to the review tools you already use, such as anchor's `/anchor:review`. |
 | The install itself | It requires iTerm2's Python API to be turned on. Nothing else in beacon's setup needs it. |
@@ -318,6 +353,15 @@ Every setting beacon changes, grouped by the surface it shapes in the [anatomy](
 | Support basic HTML tags in tab titles (Appearance → Tabs) | on | the label bolds the project with `<b>`, which otherwise shows as text | No, the label needs it |
 | Title Components (Profiles → General) | Session Name | the tab and the window title show the name beacon sets | No, the label needs it |
 | Applications in terminal may change the title (Profiles → General) | off | keeps programs in the pane from overwriting that name | No, the label needs it |
+
+With [rich tabs](#rich-tabs-preview) on, two rows join the table:
+
+| Setting | beacon sets | Why | Can you change it? |
+|---|---|---|---|
+| Default profile (Profiles → Other Actions → Set as Default) | `beacon` | a window draws the tab lines of the profile it opened with | Yes, but windows opened in another profile show no beacon lines |
+| Show rich tab content (Profiles → Window), in the `beacon` profile | on, with beacon's two lines | the label: project, then task in Claude's status color | Yes: `beacon config tab.rich off` |
+
+The tab height, HTML tab titles, Title Components, and terminal-set titles rows above leave it, as do the [per-pane title bar](#per-pane-title-bars) and the window name beside the tabs: the label rides no title, and its lines set the tab's height. Those are left as you or iTerm2 set them.
 
 ### ② Per-pane title bar
 
