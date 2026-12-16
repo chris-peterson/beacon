@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.1.1
 
 ### Preview: draw the tab label with iTerm2's rich tab content
 
