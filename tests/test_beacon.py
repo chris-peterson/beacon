@@ -16,6 +16,7 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import stat
 import shutil
 import subprocess
@@ -36,6 +37,9 @@ def _load_beacon(data_dir: Path):
     os.environ["BEACON_DATA_DIR"] = str(data_dir)
     os.environ["CLAUDE_PLUGIN_ROOT"] = str(REPO_ROOT)
     os.environ["ITERM_SESSION_ID"] = "test-session"
+    # The suite exercises the plugin as a Claude session's (hooks, in-session
+    # commands); a plain shell's path is tested by removing this.
+    os.environ["CLAUDE_CODE_SESSION_ID"] = "test-claude-session"
     # Keep the user config out of the run in both directions: the suite must not
     # read the developer's own `~/.config/beacon/config.json` (badge, focus
     # origins), and a hook under test records the data dir it was handed, which
@@ -383,51 +387,16 @@ class WindowTitleSetName(BeaconTest):
             "a synthesized claude-session id has no addressable surface — no set-name",
         )
 
-    def test_prompt_reasserts_name(self):
+    def test_a_turn_boundary_leaves_the_name_alone(self):
+        # Engagement sets the name on its first render and no other writer
+        # touches it (TITLE-04), so a turn spends no Apple Event on it.
         self._set_iterm_id("w0t0p0:ABC-123")
-        args = mock.Mock(event="UserPromptSubmit")
-        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"prompt": "hi"}))):
-            self.beacon.cmd_hook(args)
-        self.assertIn(
-            ("set-name", "w0t0p0:ABC-123", self.beacon.TITLE_FORMAT),
-            self.cli_calls,
-            "UserPromptSubmit must re-assert the title to beat the shell's launch write",
-        )
-
-    def test_stop_reasserts_name(self):
-        self._set_iterm_id("w0t0p0:ABC-123")
-        args = mock.Mock(event="Stop")
-        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"stop_hook_active": False}))):
-            self.beacon.cmd_hook(args)
-        self.assertIn(
-            ("set-name", "w0t0p0:ABC-123", self.beacon.TITLE_FORMAT),
-            self.cli_calls,
-            "Stop must re-assert the title to beat the shell's launch write",
-        )
-
-    def test_reassert_is_one_shot(self):
-        # The re-assert exists to beat the shell's launch-time write; after the
-        # first turn boundary nothing re-clobbers, so a persisted flag keeps it
-        # off every subsequent turn (no per-turn Apple Event).
-        self._set_iterm_id("w0t0p0:ABC-123")
-        args = mock.Mock(event="UserPromptSubmit")
-        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"prompt": "hi"}))):
-            self.beacon.cmd_hook(args)
+        self.beacon.apply({**_base_state(), "activity": "idle"})
         self.cli_calls.clear()
-        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"prompt": "again"}))):
-            self.beacon.cmd_hook(args)
-        self.assertEqual(
-            [c for c in self.cli_calls if c[0] == "set-name"], [],
-            "a second turn boundary must not re-set the name — the re-assert is one-shot",
-        )
-
-    def test_fresh_start_rearms_reassert(self):
-        # A fresh-start wipe clears the flag so the next engagement reclaims the
-        # title after its own launch race.
-        self._set_iterm_id("w0t0p0:ABC-123")
-        self.beacon.write_state("title_reasserted", "1")
-        self.beacon._wipe_session_for_fresh_start()
-        self.assertIsNone(self.beacon.read_state("title_reasserted"))
+        for event, payload in (("UserPromptSubmit", {"prompt": "hi"}), ("Stop", {})):
+            with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))):
+                self.beacon.cmd_hook(mock.Mock(event=event))
+        self.assertEqual([c for c in self.cli_calls if c[0] == "set-name"], [])
 
     def test_post_tool_use_reasserts_working(self):
         # HOOK-03a: a tool just returned and the agent is back to thinking, so
@@ -2081,27 +2050,241 @@ class CustomizableButtons(unittest.TestCase):
         self.assertEqual(self._layout(rc=0)["code"], 0)
 
 
-class ShellLeavesThePluginItsSlots(unittest.TestCase):
-    """§6.5: the shell's precmd and the plugin publish the same slot, so a
-    Claude pane and an interactive pane agree. These assert the shell source
-    kept its half of the contract — it can't be imported and run here."""
+class ShellNamesNoTerminal(unittest.TestCase):
+    """§6.5: the shell draws its session with sequences every terminal takes,
+    so its source names no terminal and none of the iTerm2 adapter's controls.
+    The plugin's slots stay the plugin's (BADGE-02)."""
 
     def setUp(self):
         self.shell = (REPO_ROOT / "shell" / "beacon.zsh").read_text(encoding="utf-8")
 
-    def test_the_shell_never_publishes_the_plugin_owned_slot(self):
-        # BADGE-02: beacon_project is the plugin's alone. The trailing space
-        # keeps beacon_project_name from matching.
-        self.assertNotIn("uservar beacon_project ", self.shell)
-        self.assertNotIn("_beacon_publish beacon_project ", self.shell)
-
-    def test_the_prompt_path_resolves_no_url(self):
-        # The chip needs no URL, so the per-prompt python + tack subprocesses
-        # are gone. A reintroduced resolve here would be a hot-path regression.
-        for gone in ("_beacon_resolve_url", "_beacon_deliverable_suffix",
-                     "_BEACON_RESOLVED_URL", '"$_BEACON_SCRIPT" resolve-url', "zstat"):
+    def test_no_terminal_specific_control_remains(self):
+        for gone in ("1337", "ITERM_SESSION_ID", "beacon-iterm", "set-name",
+                     "SetUserVar", "SetProfile", "TERM_PROGRAM", "engaged-"):
             with self.subTest(symbol=gone):
                 self.assertNotIn(gone, self.shell)
+
+    def test_the_prompt_path_resolves_no_url(self):
+        # A reintroduced resolve here would put python and a forge on every
+        # prompt redraw.
+        for gone in (r"resolve-url", r"_beacon_resolve_url", r"\bgh\s", r"\bglab\b"):
+            with self.subTest(symbol=gone):
+                self.assertNotRegex(self.shell, gone)
+
+
+@unittest.skipUnless(shutil.which("zsh") and hasattr(os, "fork"),
+                     "the shell snippet needs zsh and a pty")
+class ShellDrawsItsSession(unittest.TestCase):
+    """§6.5 / TITLE-01 / STATE-04: a plain shell, in a terminal that is not
+    iTerm2, sources the snippet, runs `beacon`, and draws the state at its
+    prompt. Run for real in a pty: the snippet's whole contract is what reaches
+    the terminal, and the session it reads must be the one `beacon` wrote."""
+
+    # What a plain shell's environment doesn't carry: no Claude session, and no
+    # terminal the snippet could special-case.
+    _NOT_A_PLAIN_SHELL = ("CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "ITERM_SESSION_ID",
+                          "ITERM_PROFILE", "TERM_PROGRAM", "LC_TERMINAL")
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        (self.tmp / "home").mkdir()
+        self.beacon = _load_beacon(self.tmp / "data")
+        self.modes = self.beacon.MODE_SPECS
+
+    def zsh(self, script: str) -> str:
+        """Run `script` in zsh on a fresh pty after sourcing the snippet, and
+        return what the terminal received. `beacon` is this checkout's script."""
+        import pty
+        child_env = dict(os.environ)
+        for name in self._NOT_A_PLAIN_SHELL:
+            child_env.pop(name, None)
+        # A fresh HOME keeps `beacon` from adopting the developer's 2.x state.
+        child_env.update(HOME=str(self.tmp / "home"), BEACON_DATA_DIR=str(self.tmp / "data"),
+                         XDG_CONFIG_HOME=str(self.tmp / "xdg"), TERM="xterm-256color")
+        prelude = (f'beacon() {{ {shlex.quote(sys.executable)} '
+                   f'{shlex.quote(str(BEACON_PATH))} "$@" }}\n'
+                   f'source {shlex.quote(str(REPO_ROOT / "shell" / "beacon.zsh"))} || exit 9\n'
+                   f'cd {shlex.quote(str(self.tmp))}\n'
+                   "PS1='%# '\n"
+                   'drawn() { _beacon_precmd; print -r -- "PS1<$PS1>" }\n')
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execvpe("zsh", ["zsh", "-f", "-c", prelude + script], child_env)
+        out = b""
+        while True:
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            out += chunk
+        _, status = os.waitpid(pid, 0)
+        os.close(fd)
+        text = out.decode("utf-8", "replace")
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0, text)
+        return text
+
+    @staticmethod
+    def titles(out: str) -> list[str]:
+        return re.findall(r"\x1b\]0;(.*?)\x07", out)
+
+    @staticmethod
+    def prompts(out: str) -> list[str]:
+        return re.findall(r"PS1<(.*?)>\r?\n", out, re.S)
+
+    def ribbons(self, out: str) -> list[tuple[str, str]]:
+        """The filled mode segment ending each drawn prompt, as (band, text)."""
+        found = []
+        for ps1 in self.prompts(out):
+            m = re.search(r"\(%\{\x1b\[48;2;([\d;]+)m\x1b\[38;2;[\d;]+m%\} (.*?) %\{\x1b\[0m%\}\) \Z", ps1, re.S)
+            if m:
+                found.append(m.groups())
+        return found
+
+    def band(self, hex6: str) -> str:
+        return self.beacon._sgr_rgb(hex6)
+
+    def test_a_pause_typed_in_the_shell_is_drawn_at_its_prompt(self):
+        # The parity that matters: `beacon` keys the shell's session on its
+        # terminal, and the snippet hashes the same terminal to read it.
+        out = self.zsh('beacon set project acme; beacon pause "waiting on VPN"; drawn')
+        spec = self.modes["pause"]
+        self.assertEqual(self.titles(out)[-1], f"{spec['glyph']} acme")
+        self.assertEqual(self.ribbons(out),
+                         [(self.band(spec["band"]), f"{spec['glyph']} {spec['label']} · waiting on VPN")])
+
+    def test_the_title_carries_the_task_and_floors_to_the_cwd(self):
+        out = self.zsh('beacon set task "tidy shell"; drawn')
+        self.assertTrue(self.titles(out)[-1].endswith(f"{self.tmp.name} · tidy shell"),
+                        self.titles(out))
+        self.assertNotIn("\x1b[48;2;", out, "no mode, no ribbon")
+
+    def test_a_note_reads_back_verbatim(self):
+        note = 'ship v4 — ü "quoted" back\\slash'
+        out = self.zsh(f'beacon release {shlex.quote(note)}; drawn')
+        spec = self.modes["release"]
+        self.assertEqual(self.ribbons(out)[-1][1], f"{spec['glyph']} {spec['label']} · {note}")
+
+    def test_control_characters_never_reach_the_title(self):
+        # A BEL would end the OSC early and spill the rest onto the screen.
+        out = self.zsh("beacon set project $'ac\\ame\\e[31m'; drawn")
+        self.assertEqual(self.titles(out)[-1], "acme[31m")
+
+    def test_a_mode_without_a_band_prints_its_line_unfilled(self):
+        spec = self.modes["retro"]
+        self.assertNotIn("band", spec)
+        out = self.zsh('beacon retro; drawn')
+        self.assertEqual(self.prompts(out)[-1], f"%# ({spec['glyph']} {spec['label']}) ")
+        self.assertEqual(self.ribbons(out), [])
+
+    def test_the_sweeps_park_takes_its_own_look(self):
+        # STATE-16: a derived park never passes for a deliberate one. The file
+        # is the one write_mode writes for the sweep.
+        self.beacon._PANE.hash = "sweep-sample"
+        self.addCleanup(setattr, self.beacon._PANE, "hash", None)
+        self.beacon.write_mode("pause", by=self.beacon.PARKED_BY)
+        written = self.beacon._state_path("mode").read_text(encoding="utf-8")
+        out = self.zsh(f'print -r -- {shlex.quote(written)} > "$_BEACON_STATE.mode"; drawn')
+        look = self.beacon._mode_spec("pause", self.beacon.PARKED_BY)
+        self.assertEqual(self.ribbons(out), [(self.band(look["band"]), f"{look['glyph']} {look['label']}")])
+
+    def test_sourcing_into_an_empty_session_is_silent(self):
+        # The common case: nothing to clear. Any output here lands in the
+        # user's terminal on every new shell.
+        out = self.zsh("print -r SOURCED")
+        before = out[:out.index("SOURCED")]
+        self.assertNotRegex(before, r"beacon\.zsh|zf_rm|not enough arguments|error", before)
+
+    def test_a_new_shell_starts_its_session_fresh(self):
+        # The device is recycled for the next terminal once its last shell
+        # exits; that terminal must not inherit the earlier shell's pause.
+        # The next shell is a nested one here, so it is certain to get the
+        # same device.
+        snippet = shlex.quote(str(REPO_ROOT / "shell" / "beacon.zsh"))
+        out = self.zsh('beacon pause "gone home"; beacon set task stale; '
+                       '[[ -e $_BEACON_STATE.mode ]] && print -r BEFORE; '
+                       f'zsh -f -c "source {snippet}; _beacon_precmd"; '
+                       '[[ -e $_BEACON_STATE.mode ]] || print -r AFTER')
+        self.assertIn("BEFORE", out)
+        self.assertIn("AFTER", out)
+        self.assertEqual(self.ribbons(out), [])
+        self.assertNotIn("stale", "".join(self.titles(out)))
+
+    def test_an_unknown_mode_reads_as_the_dev_cycle(self):
+        out = self.zsh("mkdir -p ${_BEACON_STATE:h}; "
+                       "print -r -- '{\"name\": \"warp\"}' > \"$_BEACON_STATE.mode\"; drawn")
+        self.assertEqual(self.ribbons(out), [])
+        self.assertNotIn("warp", "".join(self.titles(out)))
+
+    def test_the_next_command_resumes_a_pause_and_beacon_does_not(self):
+        # STATE-04 for a shell: the command that set or reads the pause keeps
+        # it, and any other command run after it leaves it.
+        out = self.zsh(
+            'beacon pause; drawn; '
+            '_beacon_preexec "beacon show"; [[ -e $_BEACON_STATE.mode ]] && print -r KEPT; '
+            '_beacon_preexec "ls -la"; [[ -e $_BEACON_STATE.mode ]] || print -r LEFT')
+        self.assertIn("KEPT", out)
+        self.assertIn("LEFT", out)
+
+    def test_a_mode_that_persists_survives_the_next_command(self):
+        out = self.zsh(
+            'beacon done; drawn; '
+            '_beacon_preexec "ls"; [[ -e $_BEACON_STATE.mode ]] && print -r KEPT')
+        self.assertIn("KEPT", out)
+
+    def test_the_title_is_resent_over_another_writers(self):
+        # A framework titling the running command, or a program's exit, leaves
+        # its own title up; beacon's state hasn't changed, and it sends again.
+        out = self.zsh("drawn; printf '\\e]0;z\\a'; drawn")
+        titles = self.titles(out)
+        self.assertEqual(titles[-2], "z")
+        self.assertEqual(titles[-1], titles[0])
+
+    def test_a_command_starting_puts_the_title_back(self):
+        out = self.zsh("drawn; printf '\\e]0;z\\a'; _beacon_preexec 'z src'")
+        self.assertEqual(self.titles(out)[-1], self.titles(out)[0])
+
+    def test_beacons_hooks_run_after_other_title_writers(self):
+        # oh-my-zsh's termsupport titles the running command at preexec and the
+        # directory at precmd; whichever hook runs last owns the title.
+        out = self.zsh("other() { :; }; add-zsh-hook precmd other; add-zsh-hook preexec other; "
+                       "_beacon_preexec ls; _beacon_precmd; "
+                       'print -r -- "HOOKS<$precmd_functions|$preexec_functions>"')
+        hooks = re.search(r"HOOKS<(.*?)>", out).group(1)
+        self.assertEqual(hooks, "other _beacon_precmd|other _beacon_preexec")
+
+    def test_the_segment_follows_the_users_own_prompt_on_its_line(self):
+        out = self.zsh('beacon pause idle; drawn')
+        spec = self.modes["pause"]
+        self.assertTrue(self.prompts(out)[-1].startswith("%# (%{"), self.prompts(out))
+        self.assertNotIn("\n", self.prompts(out)[-1])
+        self.assertEqual(self.ribbons(out)[-1][1], f"{spec['glyph']} {spec['label']} · idle")
+
+    def test_every_redraw_carries_it_and_leaving_the_mode_takes_it_out(self):
+        # It is in PS1, so a clear or Ctrl+L redraws it; swapped, never stacked.
+        out = self.zsh('beacon pause; drawn; drawn; beacon status dev; drawn')
+        first, second, after = self.prompts(out)
+        self.assertEqual(first, second)
+        self.assertEqual(after, "%# ")
+
+    def test_a_theme_that_rebuilds_the_prompt_gets_the_segment_back(self):
+        out = self.zsh("beacon pause; drawn; PS1='> '; drawn")
+        self.assertTrue(self.prompts(out)[-1].startswith("> (%{"), self.prompts(out))
+        self.assertEqual(len(self.ribbons(out)), 2)
+
+    def test_a_note_is_never_expanded_by_the_prompt(self):
+        # `%` is a prompt escape, and promptsubst would run `$(...)` at every
+        # prompt; the note must print as typed and run nothing.
+        note = '100% $(touch pwned) `touch pwned2` ${HOME} back\\slash'
+        out = self.zsh(f'setopt promptsubst; beacon pause {shlex.quote(note)}; _beacon_precmd; '
+                       'print -rP -- "SHOWN<$PS1>"')
+        shown = re.search(r"SHOWN<(.*?)>\r?\n", out, re.S).group(1)
+        self.assertIn(note, shown)
+        self.assertFalse((self.tmp / "pwned").exists())
+        self.assertFalse((self.tmp / "pwned2").exists())
 
 
 @unittest.skipIf(sys.platform == "win32",
@@ -2151,17 +2334,6 @@ class PanelTileParityHook(unittest.TestCase):
         self.touch("hooks/status-panel.tsx")
         self.touch("dashboard/index.html")
         self.assertIsNone(self.stop())
-
-
-class ShellDefersTheSessionNameToClaude(unittest.TestCase):
-    """TITLE-04: a shell Claude Code spawns skips the startup set-name, since
-    its data dir may hold no engagement marker for the pane it runs in."""
-
-    def test_the_set_name_block_is_gated_on_claudecode(self):
-        shell = (REPO_ROOT / "shell" / "beacon.zsh").read_text(encoding="utf-8")
-        block = shell[:shell.index("set-name \"$ITERM_SESSION_ID\"")]
-        gate = block[block.rindex("\nif "):]
-        self.assertIn('-z "${CLAUDECODE:-}"', gate)
 
 
 class PendingAttentionPaintsBlocked(BeaconTest):
@@ -2686,7 +2858,7 @@ class TheStatusPanelDrawsThisSession(BeaconTest):
              mock.patch.object(self.beacon, "_bound_route_record", return_value={"route": "acme"}), \
              mock.patch.object(self.beacon, "_route_doc_for") as route, \
              contextlib.redirect_stdout(buf):
-            self.beacon.cmd_status_panel(types.SimpleNamespace(session=None))
+            self.beacon.cmd_status_panel(types.SimpleNamespace(session=None, root=None))
         [head] = buf.getvalue().splitlines()
         self.assertEqual(json.loads(head)["project"], "acme")
         self.assertEqual(json.loads(head)["task"], "widgets")
@@ -2715,6 +2887,30 @@ class TheStatusPanelDrawsThisSession(BeaconTest):
         self.assertIsNone(fresh["mode"])
         self.assertIsNone(fresh["review"])
         self.assertEqual(fresh["lines"], [])
+
+    def test_a_new_session_started_elsewhere_draws_none_of_the_old_project(self):
+        """STATUS-06: an ended session's project outlives a `/clear`, which
+        starts in the same directory; a `claude` started somewhere else in the
+        pane would show the old project until its hook lands, so it draws none,
+        and the panel is told to read again soon."""
+        here, elsewhere = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, here, True)
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        self.beacon.write_state("claude_session_id", "sess-old")
+        self.beacon.write_state("anchor.cwd", here)
+        self.beacon.write_state("anchor.project", "acme")
+        cleared = self.beacon._status_panel_payload(asking="sess-new", root=here)
+        self.assertEqual(cleared["project"], "acme")
+        self.assertEqual(cleared["anchor_cwd"], here)
+        self.assertTrue(cleared["settling"])
+        moved = self.beacon._status_panel_payload(asking="sess-new", root=elsewhere)
+        self.assertIsNone(moved["project"])
+        self.assertIsNone(moved["branch"])
+        self.assertIsNone(moved["anchor_cwd"])
+        self.assertTrue(moved["settling"])
+        own = self.beacon._status_panel_payload(asking="sess-old", root=elsewhere)
+        self.assertEqual(own["project"], "acme")
+        self.assertNotIn("settling", own)
 
     def test_the_head_links_and_colors_the_branch(self):
         """STATUS-06: the project and branch pages, and the branch's sync
@@ -5170,6 +5366,113 @@ class FullTurnHelper(BeaconTest):
         self.assertEqual(self.beacon._full_turn("   \n  "), "")
 
 
+class PlainShellCommandsOnlyWriteState(BeaconTest):
+    """§6.5: a command typed in a plain shell writes the shell's state and
+    paints nothing; the shell draws it at its next prompt, in whatever terminal
+    it runs in. A Claude session's commands still render through the adapter."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+        self.addCleanup(os.environ.__setitem__, "CLAUDE_CODE_SESSION_ID", "test-claude-session")
+        tty = mock.patch.object(self.beacon, "_tty_name", return_value="/dev/ttys042")
+        tty.start()
+        self.addCleanup(tty.stop)
+
+    def test_pause_writes_the_mode_and_paints_nothing(self):
+        self.beacon.cmd_pause(mock.Mock(note=["lunch"], clear_screen=False))
+        self.assertEqual(self.beacon.read_mode(), ("pause", "lunch"))
+        self.assertEqual(self.cli_calls, [])
+        self.assertIsNone(self.beacon.read_state("resolved"))
+
+    def test_clear_drops_the_state_and_paints_nothing(self):
+        self.beacon.cmd_set(mock.Mock(field="task", value=["tidy"]))
+        self.beacon.cmd_pause(mock.Mock(note=[], clear_screen=False))
+        self.beacon.cmd_clear(mock.Mock(field=None))
+        self.assertIsNone(self.beacon.read_state("override.task"))
+        self.assertEqual(self.beacon.read_mode()[0], self.beacon.DEV_MODE)
+        self.assertEqual(self.cli_calls, [])
+
+    def test_a_note_is_stored_as_text_the_shell_can_print(self):
+        # The shell reads the file without a JSON parser, so non-ASCII stays
+        # as written rather than \u-escaped.
+        self.beacon.cmd_pause(mock.Mock(note=["café", "🚧"], clear_screen=False))
+        raw = self.beacon._state_path("mode").read_text(encoding="utf-8")
+        self.assertIn('"note": "café 🚧"', raw)
+
+
+class SessionStartRecordsTheOpeningProfile(BeaconTest):
+    """TITLE-04: disengagement switches the pane back to the profile it opened
+    with, which iTerm2 exports to the pane as ITERM_PROFILE."""
+
+    def _start(self):
+        payload = {"session_id": "sess-R", "cwd": "/work/widget", "source": "startup"}
+        with mock.patch.object(self.beacon, "_publish_links", side_effect=lambda cwd: None), \
+                mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))):
+            self.beacon.cmd_hook(mock.Mock(event="SessionStart"))
+
+    def test_the_pane_profile_is_recorded(self):
+        with mock.patch.dict(os.environ, {"ITERM_PROFILE": "Solarized"}):
+            self._start()
+        self.assertEqual(self.beacon.read_state("iterm_profile"), "Solarized")
+
+    def test_beacon_itself_is_never_the_handback(self):
+        # With rich tabs `beacon` is the default profile, and switching to it
+        # would hand nothing back.
+        with mock.patch.dict(os.environ, {"ITERM_PROFILE": "beacon"}):
+            self._start()
+        self.assertIsNone(self.beacon.read_state("iterm_profile"))
+
+
+class ShellInitCarriesTheModes(unittest.TestCase):
+    """CMD-27: the shell draws each mode from the block shell-init prints, so
+    the block is MODE_SPECS itself and the ribbon text is the status panel's."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.beacon = _load_beacon(Path(self._tmp.name))
+
+    def _block(self) -> str:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.beacon.cmd_shell_init(None)
+        return buf.getvalue()
+
+    def test_every_mode_is_in_the_block(self):
+        block = self._block()
+        for mode, spec in self.beacon.MODE_SPECS.items():
+            with self.subTest(mode=mode):
+                self.assertIn(f"_BEACON_MODES[{mode}.label]={shlex.quote(spec['label'])}\n", block)
+                self.assertIn(f"_BEACON_MODES[{mode}.glyph]={shlex.quote(spec['glyph'])}\n", block)
+                if spec.get("band"):
+                    self.assertIn(f"_BEACON_MODES[{mode}.band]="
+                                  f"{shlex.quote(self.beacon._sgr_rgb(spec['band']))}\n", block)
+                else:
+                    self.assertNotIn(f"[{mode}.band]", block)
+
+    def test_the_sweeps_look_is_keyed_by_its_writer(self):
+        look = self.beacon._mode_spec("pause", self.beacon.PARKED_BY)
+        self.assertIn(f"_BEACON_MODES[pause.{self.beacon.PARKED_BY}.glyph]="
+                      f"{shlex.quote(look['glyph'])}\n", self._block())
+
+    def test_the_auto_resume_modes_are_in_the_block(self):
+        self.assertIn(f"_BEACON_AUTO_RESUME=({' '.join(sorted(self.beacon.AUTO_RESUME_MODES))})",
+                      self._block())
+
+    def test_the_ribbon_text_is_the_status_panels(self):
+        module = (REPO_ROOT / "hooks" / "status-panel.tsx").read_text(encoding="utf-8")
+        self.assertIn(f"const RIBBON_TEXT = '{self.beacon.RIBBON_TEXT}'", module)
+
+    def test_the_block_sources_in_zsh(self):
+        if not shutil.which("zsh"):
+            self.skipTest("zsh is not installed")
+        r = subprocess.run(["zsh", "-f", "-c", 'source /dev/stdin; '
+                            'print -r -- "${_BEACON_MODES[pause.label]} ${#_BEACON_AUTO_RESUME}"'],
+                           input=self._block(), capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.strip(), f"{self.beacon.MODE_SPECS['pause']['label']} 1")
+
+
 class SessionEndDisengages(BeaconTest):
     """HOOK-09: when a session ends, the pane is no longer managed, so the
     plugin disengages (BADGE-14) — blanks the badge user vars, reverts color,
@@ -5212,46 +5515,73 @@ class SessionEndDisengages(BeaconTest):
         self._fire({"reason": "resume"})
         self.assertTrue(self._engaged(), "`resume` reason must not disengage the pane")
 
-    def test_exit_hands_the_session_name_back_to_the_interactive_title(self):
-        # The bug: disengage blanks every user var TITLE_FORMAT interpolates
-        # (beacon_project, beacon_task_nl, beacon_title_prefix) but left the
-        # name pointing at that template, so the tab label and window title
-        # rendered empty after `exit`. The shell's own source-time set-name is
-        # a one-shot that already ran (and skipped, the pane being engaged), so
-        # nothing reclaimed the name. Disengage must set it to the interactive
-        # template the shell would have used.
+    def test_exit_switches_the_pane_back_to_the_profile_it_opened_with(self):
+        # TITLE-04: the `beacon` profile refuses terminal-set titles, and iTerm2
+        # drops such a title before any variable a name could read, so a pane
+        # left on it could never show the shell's title again. The profile
+        # SessionStart recorded is the handback.
+        with mock.patch.dict(os.environ, {"ITERM_SESSION_ID": "w0t0p0:ABC-123"}):
+            self.beacon.write_state("iterm_profile", "Default")
+            self.beacon.render()
+            self.cli_calls.clear()
+            self._fire({"reason": "other"})
+        self.assertIn(("set-profile", "Default"), self.cli_calls)
+        self.assertIsNone(self.beacon.read_state("iterm_profile"))
+
+    def test_exit_names_the_pane_after_the_terminal_set_title(self):
+        # iTerm2 switches profile with `preservingName`, so a pane switched back
+        # but not renamed keeps TITLE_FORMAT, blank once disengage blanks its
+        # vars. The handback name reads the shell's title live, so it doesn't
+        # matter whether the shell's next prompt lands before or after it.
+        for profile in ("Default", None):
+            with self.subTest(profile=profile), \
+                    mock.patch.dict(os.environ, {"ITERM_SESSION_ID": "w0t0p0:ABC-123"}):
+                if profile:
+                    self.beacon.write_state("iterm_profile", profile)
+                self.beacon.render()
+                self.cli_calls.clear()
+                self._fire({"reason": "other"})
+                self.assertIn(("set-name", "w0t0p0:ABC-123", self.beacon.INTERACTIVE_TITLE_FORMAT),
+                              self.cli_calls)
+        fmt = self.beacon.INTERACTIVE_TITLE_FORMAT
+        self.assertIn("terminalWindowName?", fmt)
+        self.assertIn(": terminalWindowName?", fmt, "the title, when the terminal set one")
+        self.assertIn("? path :", fmt, "never empty: the directory before any title")
+
+    def test_exit_with_no_recorded_profile_names_the_pane_by_its_directory(self):
+        # A session that started before the record existed: the name falls to
+        # the directory iTerm2 tracks itself, never to a template whose vars
+        # disengage is about to blank — the tab would render empty.
         with mock.patch.dict(os.environ, {"ITERM_SESSION_ID": "w0t0p0:ABC-123"}):
             self.beacon.render()
             self.cli_calls.clear()
             self._fire({"reason": "other"})
-        name_call = ("set-name", "w0t0p0:ABC-123", self.beacon.INTERACTIVE_TITLE_FORMAT)
-        self.assertIn(
-            name_call, self.cli_calls,
-            "Exit must hand the name back to the interactive title, not leave "
-            "it on a template whose vars disengage just blanked",
-        )
-        # No profile swap follows to reset it: no mode left the pane on a
-        # profile of its own (RENDER-05).
+        self.assertIn(("set-name", "w0t0p0:ABC-123", self.beacon.INTERACTIVE_TITLE_FORMAT),
+                      self.cli_calls)
         self.assertEqual([c for c in self.cli_calls if c[0] == "set-profile"], [])
 
-    def test_name_handback_precedes_blanking_the_title_vars(self):
+    def test_handback_precedes_blanking_the_title_vars(self):
         # Ordering is the difference between a benign interrupted disengage and a
         # permanently blank tab. `_cli` swallows failures, so a handback emitted
         # after the blanking has no retry: the pane keeps the managed template
         # with nothing to interpolate for the rest of its life. Blanking last
         # degrades to a stale label instead. Observed in the wild as a live pane
         # reading `name = <b></b>` with beacon_project already empty.
-        with mock.patch.dict(os.environ, {"ITERM_SESSION_ID": "w0t0p0:ABC-123"}):
-            self.beacon.render()
-            self.cli_calls.clear()
-            self._fire({"reason": "other"})
-        handback = self.cli_calls.index(
-            ("set-name", "w0t0p0:ABC-123", self.beacon.INTERACTIVE_TITLE_FORMAT))
-        for var in ("beacon_project", "beacon_task_nl", "beacon_title_prefix"):
-            self.assertGreater(
-                self.cli_calls.index(("uservar", var, "")), handback,
-                f"{var} must be blanked after the name handback, not before",
-            )
+        name = ("set-name", "w0t0p0:ABC-123", self.beacon.INTERACTIVE_TITLE_FORMAT)
+        for profile, handback in (("Default", name), (None, name)):
+            with self.subTest(profile=profile):
+                with mock.patch.dict(os.environ, {"ITERM_SESSION_ID": "w0t0p0:ABC-123"}):
+                    if profile:
+                        self.beacon.write_state("iterm_profile", profile)
+                    self.beacon.render()
+                    self.cli_calls.clear()
+                    self._fire({"reason": "other"})
+                at = self.cli_calls.index(handback)
+                for var in ("beacon_project", "beacon_task_nl", "beacon_title_prefix"):
+                    self.assertGreater(
+                        self.cli_calls.index(("uservar", var, "")), at,
+                        f"{var} must be blanked after the handback, not before",
+                    )
 
     def test_absent_reason_disengages(self):
         # A SessionEnd with no `reason` key collapses to "" via the `or ""`
@@ -5393,6 +5723,44 @@ class SessionSeedFallback(BeaconTest):
                 self.beacon.session_hash(),
                 self.beacon.hashlib.sha1(b"default").hexdigest()[:16],
             )
+
+    def test_a_plain_shell_keys_on_its_terminal_even_in_iterm2(self):
+        # §6.5: a shell's session is its terminal device in every terminal, the
+        # seed shell/beacon.zsh hashes ($TTY). The pane GUID would hand it the
+        # bucket of whichever Claude last ran there.
+        os.environ["ITERM_SESSION_ID"] = "w0t0p0:ABC-123"
+        os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+        with mock.patch.object(self.beacon, "_tty_name", return_value="/dev/ttys042"):
+            self.assertEqual(self.beacon.session_hash(),
+                             self.beacon.hashlib.sha1(b"/dev/ttys042").hexdigest()[:16])
+
+    def test_a_claude_session_keeps_the_pane(self):
+        os.environ["ITERM_SESSION_ID"] = "w0t0p0:ABC-123"
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "sess-Z"
+        self.assertEqual(self.beacon.session_hash(),
+                         self.beacon.hashlib.sha1(b"ABC-123").hexdigest()[:16])
+
+    def test_the_terminal_is_found_on_any_standard_stream(self):
+        # `… | beacon set task x`: stdin is a pipe, stdout still the terminal.
+        def ttyname(fd):
+            if fd != 1:
+                raise OSError
+            return "/dev/ttys007"
+        with mock.patch.object(self.beacon.os, "ttyname", side_effect=ttyname):
+            self.assertEqual(self.beacon._tty_name(), "/dev/ttys007")
+
+    def test_the_status_panel_asks_as_the_claude_session_it_names(self):
+        # The hooks module's env may not carry the id; --session always does,
+        # and without it the read would take the plain-shell path.
+        os.environ["ITERM_SESSION_ID"] = "w0t0p0:ABC-123"
+        os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+        with mock.patch.object(self.beacon, "_status_panel_payload", return_value={}) as payload, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.beacon.cmd_status_panel(mock.Mock(session="sess-P", root="/src/acme"))
+        payload.assert_called_once_with(asking="sess-P", root="/src/acme")
+        self.assertEqual(os.environ.get("CLAUDE_CODE_SESSION_ID"), "sess-P")
+        self.assertEqual(self.beacon.session_hash(),
+                         self.beacon.hashlib.sha1(b"ABC-123").hexdigest()[:16])
 
 
 class InstallGating(unittest.TestCase):
@@ -8230,23 +8598,6 @@ class DocsCiteRealPaths(unittest.TestCase):
         self.assertEqual(missing, [], "docs cite paths that don't exist: " + "; ".join(missing))
 
 
-class CrossWriterConstants(unittest.TestCase):
-    """The plugin and the shell both emit the badge format and both activate the
-    base profile, and the shell hardcodes each as a literal because a python
-    call on the source path is what the raw-printf fast path exists to avoid.
-    `scripts/beacon` says the two "must stay in sync" — this is what checks it."""
-
-    def setUp(self):
-        self.beacon = _load_beacon(REPO_ROOT / "tests")
-        self.shell = (REPO_ROOT / "shell" / "beacon.zsh").read_text(encoding="utf-8")
-
-    def test_badge_format_matches(self):
-        self.assertIn(self.beacon.BADGE_FORMAT, self.shell)
-
-    def test_base_profile_name_matches(self):
-        self.assertIn(f"SetProfile={self.beacon.BASE_PROFILE_NAME}", self.shell)
-
-
 class PaletteHexesRestatedElsewhere(unittest.TestCase):
     """COLOR_PALETTE is the source of the three activity hues, and two files
     restate them because neither can read python: the dashboard's CSS custom
@@ -8368,7 +8719,10 @@ class ConfigureLayoutAudit(unittest.TestCase):
                 if (values.get("GlobalKeyMap") or "").startswith("send ESC "):
                     keymap[self.iterm.RETIRED_PICK_KEY_ENTRY] = {
                         "Action": 10, "Text": values["GlobalKeyMap"].removeprefix("send ESC ")}
-                return subprocess.CompletedProcess(cmd, 0, stdout=plistlib.dumps({"GlobalKeyMap": keymap}), stderr=b"")
+                # The shell-title row reads the default profile from it.
+                saved = [{"Name": "Default", "Guid": "USER-DEFAULT"}]
+                return subprocess.CompletedProcess(cmd, 0, stdout=plistlib.dumps(
+                    {"GlobalKeyMap": keymap, "New Bookmarks": saved}), stderr=b"")
             key = cmd[-1]
             if key in values:
                 return subprocess.CompletedProcess(cmd, 0, stdout=values[key] + "\n", stderr="")
@@ -8381,7 +8735,8 @@ class ConfigureLayoutAudit(unittest.TestCase):
         return cm.exception.code, buf.getvalue()
 
     def _aligned(self):
-        return {s["key"]: s["want"] for s in self.iterm.RECOMMENDED_LAYOUT}
+        return {**{s["key"]: s["want"] for s in self.iterm.RECOMMENDED_LAYOUT},
+                "Default Bookmark Guid": "USER-DEFAULT"}
 
     def test_all_aligned_exits_zero(self):
         code, out = self._run(self._aligned())
@@ -8438,6 +8793,127 @@ class ConfigureLayoutAudit(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             self.iterm._apply_layout([row], relaunch=False)
         self.assertFalse([c for c in calls if c[:2] == ["defaults", "write"]])
+
+    def _hand_back(self, restore="A6D6E8B9-0000-4000-8000-000000000001"):
+        with mock.patch.object(self.iterm, "_beacon_profile_parent", return_value=restore):
+            return self.iterm._recommended_layout("minimal")[0]
+
+    def test_rich_off_hands_the_default_profile_back(self):
+        # CLI-18d: rich tabs make beacon the default; off, a pane opened on it
+        # refuses the shell's title (TITLE-03), so the default goes back.
+        row = self._hand_back()
+        self.assertEqual(row["key"], "Default Bookmark Guid")
+        self.assertFalse(self.iterm._aligned(row, self.iterm.BEACON_PROFILE_GUID))
+        self.assertTrue(self.iterm._aligned(row, "SOME-OTHER-GUID"))
+        with mock.patch.object(self.iterm, "_beacon_profile_parent", return_value="X"):
+            self.assertNotIn("Default Bookmark Guid",
+                             [s["key"] for s in self.iterm._recommended_layout("minimal", rich=True)[1:]])
+
+    def _write(self, row, current):
+        calls = []
+
+        def fake_run(cmd, *a, **k):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{current}\n", stderr="")
+        with mock.patch("subprocess.run", side_effect=fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.iterm._apply_layout([row], relaunch=False)
+        return [c for c in calls if c[:2] in (["defaults", "write"], ["defaults", "delete"])]
+
+    def test_the_hand_back_writes_the_profile_beacon_inherits_from(self):
+        restore = "A6D6E8B9-0000-4000-8000-000000000001"
+        writes = self._write(self._hand_back(restore), self.iterm.BEACON_PROFILE_GUID)
+        self.assertEqual(writes, [["defaults", "write", "com.googlecode.iterm2",
+                                   "Default Bookmark Guid", "-string", restore]])
+
+    def test_the_hand_back_never_leaves_iterm_without_a_default(self):
+        # A delete would let iTerm2 pick a default of its own.
+        self.assertEqual(self._write(self._hand_back(None), self.iterm.BEACON_PROFILE_GUID), [])
+
+    def test_the_hand_back_leaves_a_default_the_user_chose(self):
+        self.assertEqual(self._write(self._hand_back(), "SOME-OTHER-GUID"), [])
+
+    def test_the_parent_is_found_by_name_when_no_guid_is_pinned(self):
+        # Before rich tabs pinned it, the profile named its parent `Default`.
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home)
+        dyn = home / "Library" / "Application Support" / "iTerm2" / "DynamicProfiles"
+        dyn.mkdir(parents=True)
+        (dyn / "beacon.json").write_text(json.dumps({"Profiles": [
+            {"Guid": self.iterm.BEACON_PROFILE_GUID, "Dynamic Profile Parent Name": "Default"}]}))
+        saved = plistlib.dumps({"New Bookmarks": [
+            {"Name": "Default", "Guid": "USER-DEFAULT"},
+            {"Name": "beacon", "Guid": self.iterm.BEACON_PROFILE_GUID}]})
+        with mock.patch.object(Path, "home", return_value=home), \
+                mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout=saved)):
+            self.assertEqual(self.iterm._beacon_profile_parent(), "USER-DEFAULT")
+
+    def _shell_title(self, profiles, default="USER-DEFAULT", parent=None):
+        """Run the shell-title row's read and write against a fake domain."""
+        row = self.iterm._SHELL_TITLE
+        domain = {"Default Bookmark Guid": default, "New Bookmarks": profiles}
+        calls = []
+
+        def fake_run(cmd, *a, **k):
+            calls.append(cmd)
+            if cmd[:2] == ["defaults", "export"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout=plistlib.dumps(domain), stderr=b"")
+            if cmd[:2] == ["defaults", "read"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout=f"{domain.get(cmd[3])}\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        with mock.patch("subprocess.run", side_effect=fake_run), \
+                mock.patch.object(self.iterm, "_beacon_profile_parent", return_value=parent), \
+                contextlib.redirect_stdout(io.StringIO()):
+            current = self.iterm._current(row)
+            self.iterm._apply_layout([row], relaunch=False)
+        writes = [c for c in calls if c[:2] == ["defaults", "write"]]
+        return current, writes
+
+    def test_both_layouts_let_a_shell_title_its_tab(self):
+        # §6.5: a plain shell's title is OSC 0, dropped on a profile that
+        # refuses terminal-set titles; rich line 1 falls back to the same title.
+        for rich in (False, True):
+            with self.subTest(rich=rich), \
+                    mock.patch.object(self.iterm, "_beacon_profile_parent", return_value=None):
+                keys = [s["key"] for s in self.iterm._recommended_layout("minimal", rich=rich)]
+                self.assertIn("Allow Title Setting", keys)
+
+    def test_a_profile_that_refuses_titles_is_drift_and_the_write_allows_them(self):
+        other = {"Name": "Work", "Guid": "OTHER", "Allow Title Setting": False,
+                 "Normal Font": "Menlo 12", "Ansi 0 Color": {"Red Component": 0.123456789}}
+        mine = {"Name": "Default", "Guid": "USER-DEFAULT", "Allow Title Setting": False,
+                "Title Components": 1}
+        current, writes = self._shell_title([mine, other])
+        self.assertEqual(current, "0")
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0][:4], ["defaults", "write", "com.googlecode.iterm2", "New Bookmarks"])
+        written = plistlib.loads(('<?xml version="1.0" encoding="UTF-8"?><plist version="1.0">'
+                                  + writes[0][4] + "</plist>").encode())
+        self.assertEqual(written[0], {**mine, "Allow Title Setting": True})
+        self.assertEqual(written[1], other, "every other profile goes back as it was read")
+
+    def test_unset_is_itermss_own_default_which_allows_titles(self):
+        current, writes = self._shell_title([{"Name": "Default", "Guid": "USER-DEFAULT"}])
+        self.assertEqual(current, "1")
+        self.assertEqual(writes, [])
+
+    def test_while_beacon_is_the_default_the_parent_is_the_shell_profile(self):
+        # beacon refuses titles on purpose (TITLE-03); with rich tabs it is the
+        # default and inherits the setting from its parent.
+        parent = {"Name": "Default", "Guid": "PARENT", "Allow Title Setting": False}
+        beacon = {"Name": "beacon", "Guid": self.iterm.BEACON_PROFILE_GUID, "Allow Title Setting": False}
+        current, writes = self._shell_title([beacon, parent], default=self.iterm.BEACON_PROFILE_GUID,
+                                            parent="PARENT")
+        self.assertEqual(current, "0")
+        written = plistlib.loads(('<?xml version="1.0" encoding="UTF-8"?><plist version="1.0">'
+                                  + writes[0][4] + "</plist>").encode())
+        self.assertEqual(written[0], beacon)
+        self.assertTrue(written[1]["Allow Title Setting"])
+
+    def test_a_default_that_is_no_saved_profile_is_left_alone(self):
+        current, writes = self._shell_title([{"Name": "Other", "Guid": "OTHER"}])
+        self.assertIsNone(current)
+        self.assertEqual(writes, [])
 
     def test_tab_bar_stays_visible_at_one_tab(self):
         # A single-pane window is where most sessions live, and iTerm2 hides the
@@ -8524,7 +9000,7 @@ class ConfigureLayoutAudit(unittest.TestCase):
         # Compact's tab style reads the label alpha too, so a 0.3 beacon wrote
         # there is drift to take back.
         self.assertIn("ColoredUnselectedTabTextProminence", layout)
-        self.assertEqual(self.iterm._recommended_layout("minimal"), self.iterm.RECOMMENDED_LAYOUT)
+        self.assertEqual(self.iterm._recommended_layout("minimal")[2:], self.iterm.RECOMMENDED_LAYOUT)
         regular = {s["key"]: s for s in self.iterm._recommended_layout("regular")}
         self.assertEqual(regular["TabStyleWithAutomaticOption"]["want"], "4")
         self.assertNotIn("MinimalSelectedTabUnderlineProminence", regular)

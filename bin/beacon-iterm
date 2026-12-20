@@ -567,6 +567,88 @@ _RICH_DEFAULT_PROFILE = {
            "that was your default",
     "where": "Settings → Profiles → Other Actions → Set as Default",
 }
+
+
+def _beacon_profile_parent() -> str | None:
+    """The Guid of the profile `beacon` inherits from, which is the user's own
+    default from before rich tabs made `beacon` the default (§6.6): pinned by
+    Guid once `beacon` could be the default, else named (`Default`), and
+    looked up among the user's profiles."""
+    import json
+    from pathlib import Path
+
+    path = (Path.home() / "Library" / "Application Support" / "iTerm2"
+            / "DynamicProfiles" / "beacon.json")
+    try:
+        profile = json.loads(path.read_text())["Profiles"][0]
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+    if not isinstance(profile, dict):
+        return None
+    parent = profile.get("Dynamic Profile Parent GUID")
+    if isinstance(parent, str) and parent and parent != BEACON_PROFILE_GUID:
+        return parent
+    name = profile.get("Dynamic Profile Parent Name")
+    if not name:
+        return None
+    for b in _saved_profiles():
+        if isinstance(b, dict) and b.get("Name") == name and b.get("Guid") != BEACON_PROFILE_GUID:
+            return b.get("Guid")
+    return None
+
+
+def _session_name_default_profile() -> dict:
+    """CLI-18d's hand-back: with rich tabs off, `beacon` is a Claude pane's
+    profile only. As the default it would open every pane on a profile that
+    refuses a terminal-set title (TITLE-03), so a plain shell could never title
+    itself (§6.5). The default goes back to the profile `beacon` inherits from."""
+    return {
+        "key": "Default Bookmark Guid", "retire": BEACON_PROFILE_GUID,
+        "restore": _beacon_profile_parent(), "want": "your own profile", "type": "string",
+        "label": "beacon is not the default profile",
+        "why": "with rich tabs off, beacon is only a Claude pane's profile, and it "
+               "ignores titles a program sets, so a shell opened in it can't title "
+               "its tab",
+        "where": "Settings → Profiles → your profile → Other Actions → Set as Default",
+    }
+
+
+def _saved_profiles() -> list:
+    """The user's own profiles (`New Bookmarks`), or [] when unreadable."""
+    import plistlib
+    import subprocess
+
+    try:
+        r = subprocess.run(["defaults", "export", "com.googlecode.iterm2", "-"],
+                           capture_output=True, timeout=5)
+        saved = plistlib.loads(r.stdout).get("New Bookmarks") if r.returncode == 0 else None
+    except Exception:
+        return []
+    return saved if isinstance(saved, list) else []
+
+
+def _shell_profile_guid() -> str | None:
+    """The profile a new plain shell opens with: the default, or, while `beacon`
+    is the default, the profile it inherits the setting from (§6.6)."""
+    default = _read_default("Default Bookmark Guid")
+    if default == BEACON_PROFILE_GUID:
+        return _beacon_profile_parent()
+    return default or None
+
+
+# A plain shell titles itself with OSC 0 (§6.5), which iTerm2 drops on a profile
+# that refuses terminal-set titles before any title variable sees it. `beacon`
+# refuses them on purpose (TITLE-03); the profile a shell opens in must not.
+_SHELL_TITLE = {
+    "key": "Allow Title Setting", "type": "profile", "want": "1",
+    "label": "Shells may title their tab",
+    "why": "a plain shell shows its project, task, and mode through the title it "
+           "sets, which iTerm2 ignores on a profile that refuses terminal-set titles",
+    "where": "Settings → Profiles → your default profile → General → Title → "
+             "Applications in terminal may change the title",
+}
+
+
 # The per-pane title bar (CLI-18c), which carries the pane's close button. These
 # rows stand in for the ShowPaneTitles row; iTerm2 reads the second only while
 # the first is on, so the off case audits nothing beyond ShowPaneTitles.
@@ -612,12 +694,14 @@ def _recommended_layout(style: str = DEFAULT_TAB_STYLE,
         layout = tuple(style_spec if spec["key"] == style_spec["key"] else spec
                        for spec in RECOMMENDED_LAYOUT if spec["key"] not in _MINIMAL_ONLY_KEYS)
     if rich:
-        layout = (_RICH_DEFAULT_PROFILE,) + tuple(
+        layout = (_RICH_DEFAULT_PROFILE, _SHELL_TITLE) + tuple(
             spec for spec in layout if spec["key"] not in _SESSION_NAME_KEYS)
-    elif pane_title_bar:
-        layout = tuple(row for spec in layout
-                       for row in (_PANE_TITLE_BAR_ON if spec["key"] == "ShowPaneTitles"
-                                   else (spec,)))
+    else:
+        layout = (_session_name_default_profile(), _SHELL_TITLE) + layout
+        if pane_title_bar:
+            layout = tuple(row for spec in layout
+                           for row in (_PANE_TITLE_BAR_ON if spec["key"] == "ShowPaneTitles"
+                                       else (spec,)))
     return tuple(_sized(spec, font_size, padding) for spec in layout)
 
 
@@ -685,7 +769,22 @@ def _current(spec) -> str | None:
     """A recommended setting's current value, in the form its `want` takes."""
     if spec["type"] == "keymap":
         return _read_key_binding(spec["entry"])
+    if spec["type"] == "profile":
+        return _read_profile_key(spec["key"])
     return _read_default(spec["key"])
+
+
+def _read_profile_key(key: str) -> str | None:
+    """A key of the profile a plain shell opens with, as `defaults` prints a
+    bool. Unset is iTerm2's own default, which for `Allow Title Setting` is on.
+    None when that profile isn't one of the user's saved ones."""
+    guid = _shell_profile_guid()
+    profile = next((b for b in _saved_profiles()
+                    if isinstance(b, dict) and guid and b.get("Guid") == guid), None)
+    if profile is None:
+        return None
+    value = profile.get(key, True)
+    return "1" if value is True else "0" if value is False else str(value)
 
 
 def _global_key_map() -> dict | None:
@@ -723,6 +822,27 @@ def _defaults_write_args(spec, keymap: dict | None = None) -> list[str]:
     return [f"-{spec['type']}", spec["want"]]  # -int / -float, typed per the plist
 
 
+def _write_profile_key(spec) -> str:
+    """Set one key of the profile a plain shell opens with. `defaults` can't
+    reach into an array, so the whole `New Bookmarks` goes back with only that
+    key changed: the rest of every profile is written as it was read."""
+    import subprocess
+
+    guid = _shell_profile_guid()
+    saved = _saved_profiles()
+    profile = next((b for b in saved
+                    if isinstance(b, dict) and guid and b.get("Guid") == guid), None)
+    if profile is None:
+        return f"skipped: {spec['key']}: the default profile isn't a saved one; {spec['where']}"
+    if profile.get(spec["key"], True) == (spec["want"] == "1"):
+        return f"unchanged: {spec['key']} on {profile.get('Name')}"
+    profile[spec["key"]] = spec["want"] == "1"
+    r = subprocess.run(["defaults", "write", "com.googlecode.iterm2", "New Bookmarks",
+                        _plist_fragment(saved)], capture_output=True, text=True, timeout=10)
+    ok = "wrote" if r.returncode == 0 else f"FAILED: {r.stderr.strip()}"
+    return f"{ok}: {spec['key']} = {spec['want']} on {profile.get('Name')}"
+
+
 def _launch_iterm() -> None:
     """Start iTerm2 the way the Dock does. `open` passes the app the caller's
     environment, and every pane iTerm2 opens inherits it, so a relaunch run from
@@ -754,10 +874,25 @@ def _apply_layout(specs, relaunch: bool = True) -> None:
             if _aligned(s, _current(s)):
                 print(f"  unchanged: {s['key']} no longer holds {s['retire']}")
                 continue
+            if "restore" in s:
+                # A value to go back to rather than a default to fall to: iTerm2
+                # with no default profile picks one of its own.
+                if not s["restore"]:
+                    print(f"  skipped: {s['key']}: no profile to go back to; {s['where']}")
+                    continue
+                r = subprocess.run(["defaults", "write", "com.googlecode.iterm2", s["key"],
+                                    "-string", s["restore"]],
+                                   capture_output=True, text=True, timeout=10)
+                ok = "wrote" if r.returncode == 0 else f"FAILED: {r.stderr.strip()}"
+                print(f"  {ok}: {s['key']} = {s['restore']} ({s['want']})")
+                continue
             r = subprocess.run(["defaults", "delete", "com.googlecode.iterm2", s["key"]],
                                capture_output=True, text=True, timeout=10)
             ok = "removed" if r.returncode == 0 else f"FAILED: {r.stderr.strip()}"
             print(f"  {ok}: {s['key']} (now {s['want']})")
+            continue
+        if s["type"] == "profile":
+            print(f"  {_write_profile_key(s)}")
             continue
         keymap = _global_key_map() if s["type"] == "keymap" else None
         r = subprocess.run(["defaults", "write", "com.googlecode.iterm2",

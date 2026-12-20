@@ -1,5 +1,67 @@
 # Changelog
 
+## Unreleased
+
+### A plain shell is a beacon session in any terminal
+
+`beacon pause`, `beacon release`, `beacon set task`, and the rest now work in a
+plain zsh in any terminal: Ghostty, Terminal.app, VS Code, zellij, or iTerm2.
+Until now a shell outside iTerm2 saved the mode but showed nothing, because
+everything that displayed it was iTerm2-specific.
+
+At every prompt the shell integration now draws its own session:
+
+- **The window title**: the mode's glyph, the project (or the directory outside
+  one), and the task when you've set one, for example `⏸ beacon · tidy shell`.
+  This is the standard title sequence, which almost every terminal shows.
+- **The mode at the end of the prompt** while a mode is set, in the same
+  colors as the Claude status panel's ribbon: `% (⏸ paused · waiting on VPN)`.
+  It's part of the prompt, so clearing the screen redraws it.
+
+The shell sends its title at every prompt and as each command starts, after
+any other hook that sets one. oh-my-zsh's title (the running command, then
+the directory) no longer flashes in its place, and the tab gets its title
+back when Claude Code exits.
+
+A pause ends when you run your next command, just as a Claude session's ends
+at your next prompt. A `beacon` command doesn't count, so `beacon show` keeps
+it.
+
+A shell and a Claude session in the same terminal are separate sessions: the
+shell's session is its terminal, and a Claude session keeps its own.
+
+Changes in iTerm2:
+
+- **The shell no longer switches to the `beacon` profile or sets the session
+  name.** A plain shell's tab shows its title through your own profile, the
+  way any program's title does.
+- **When a Claude session ends, its pane switches back to the profile it opened
+  with** instead of staying on `beacon`, and its tab follows the shell's title
+  again rather than going blank. A session that was already running when you
+  upgraded has no profile recorded, so it stays on `beacon` and its tab shows
+  the working directory.
+- **With rich tabs on**, a plain shell's tab shows its title on line 1.
+- **`beacon layout` hands the default profile back** once rich tabs are off.
+  Turning rich tabs on makes `beacon` your default profile, and turning them
+  off used to leave it there. On that profile, new panes ignore the title a
+  shell sets.
+- **`beacon layout` lets your shells title their tab.** iTerm2 ignores a
+  title a shell sets on a profile with *Applications in terminal may change the
+  title* turned off, so the layout (and `install`) turns it on in the profile
+  new shells open with. It leaves the rest of that profile alone.
+- The badge setting no longer affects the shell. `beacon config badge on`
+  still badges Claude panes.
+
+Run `exec zsh` in open shells to pick up the new integration.
+
+### The status panel names the new session from its first read
+
+Starting `claude` again in a pane, after changing directory, left the status
+panel naming the previous session's project for up to 15 seconds, until its
+next read. The panel now draws nothing of the ended session unless the new
+one started in the same directory, as after `/clear`. It reads again every
+second until the new session's own state has landed.
+
 ## 3.1.1
 
 ### Preview: draw the tab label with iTerm2's rich tab content

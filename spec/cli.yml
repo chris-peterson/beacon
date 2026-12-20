@@ -106,6 +106,8 @@ commands:
     flags:
     - name: --session
       arg: ID
+    - name: --root
+      arg: DIR
 - name: release
   usages:
   - summary: enter release mode (ship-it flow in progress) with an optional note

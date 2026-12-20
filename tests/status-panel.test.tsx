@@ -45,8 +45,7 @@ const ok = (stdout: string): Reply => ({ exitCode: 0, stdout, stderr: '', isStdo
 type RunResult = Reply
 
 function worldOf(on: On, { head = HEAD, statusline = STATUSLINE, answer = (_args: string[]): RunResult | undefined => undefined } = {}) {
-  const world = { runs: [] as string[][], commands: [] as string[], toasts: [] as string[], sessionId: SESSION_ID }
-  mock.clock(on)
+  const world = { runs: [] as string[][], commands: [] as string[], toasts: [] as string[], sessionId: SESSION_ID, head, clock: mock.clock(on) }
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/plugins/beacon', CLAUDE_CODE_SESSION_ID: SESSION_ID } }))
   on('session.root', () => ({ value: '/src/acme' }))
   on('process.run', ($, e) => {
@@ -54,7 +53,7 @@ function worldOf(on: On, { head = HEAD, statusline = STATUSLINE, answer = (_args
     world.runs.push([...args])
     if (args[0] === 'status-panel') {
       const lines = statusline.split('\n').filter(l => l !== '')
-      return { value: ok(`${JSON.stringify({ ...JSON.parse(head), lines })}\n`) }
+      return { value: ok(`${JSON.stringify({ ...JSON.parse(world.head), lines })}\n`) }
     }
     return { value: answer(args) ?? ok('') }
   })
@@ -386,6 +385,27 @@ describe('status panel', () => {
     await started($)
     await $.ui.render(FOOTER)
     expect(footer.modes).toEqual(['memory paused'])
+  })
+
+  test('STATUS-06: each read names where the session started, which an ended session\'s project must match', async ($, on) => {
+    const world = worldOf(on)
+    await started($)
+    expect(ran(world.runs, 'status-panel', '--session', SESSION_ID, '--root', '/src/acme')).toBe(true)
+  })
+
+  test('STATUS-06: while the state is still an ended session\'s, the band reads again within a second, not at the next poll', async ($, on) => {
+    const world = worldOf(on, { head: JSON.stringify({ ...JSON.parse(HEAD), project: null, branch: null, settling: true }) })
+    const reads = () => world.runs.filter(r => r[0] === 'status-panel').length
+    await started($)
+    const first = reads()
+    world.head = HEAD
+    await world.clock.advance(1_000)
+    for (let i = 0; i < 200; i++) await Promise.resolve()
+    expect(reads()).toBe(first + 1)
+    // Settled: nothing more until the poll.
+    await world.clock.advance(5_000)
+    for (let i = 0; i < 200; i++) await Promise.resolve()
+    expect(reads()).toBe(first + 1)
   })
 
   test('STATUS-06: the band reads as the session asking, so a /clear\'s fresh session never draws the old one\'s rows', async ($, on) => {

@@ -62,6 +62,7 @@ Every place beacon shows state has one name, and the code, the spec, commits, an
 | **Tab** | Label: `project` over `task`, led by the mode glyph or a block glyph. Color: `activity`. Line 1 doubles as the OS window title | §4.6 `TAB`, §4.8 `TITLE` | [Layout](https://chris-peterson.github.io/beacon/#/iterm/layout) |
 | **Badge** | Project and activity color, or one line another tool sets; off by default | §4.3 `BADGE` | [Turning the badge on](https://chris-peterson.github.io/beacon/#/iterm/layout?id=turning-the-badge-on) |
 | **Status panel** | This session's declared mode as a ribbon in the mode's hue, with its note, and as a label in Claude Code's footer; then its project, branch, and task, its status lines, and buttons for the project page and the editor; drawn by a hooks module in Claude Code's band above the prompt, in any terminal | §4.9 `STATUS` | [The status panel](https://chris-peterson.github.io/beacon/#/statusline) |
+| **Shell title and ribbon** | A plain zsh's own session: the mode glyph, project, and task as the window title, and the mode and its note at the end of the prompt, in any terminal | §6.5 | [Shell integration](https://chris-peterson.github.io/beacon/#/spec?id=_65-shell-integration-shellbeaconzsh) |
 | **Sessions view** | Every session at once: `wip` / `watch` / `serve` | §3.8 `WIP` | [The sessions view](https://chris-peterson.github.io/beacon/#/cli?id=the-sessions-view), [demo](https://chris-peterson.github.io/beacon/#/demo) |
 
 Adding a surface is a spec change (§4.1), not an implementation choice.
@@ -97,7 +98,7 @@ The always-on serve service (`beacon serve install`) uses launchd on macOS, syst
 |:---|:---|
 | `bin/beacon-iterm` | Stateless CLI that translates subcommands to iTerm2 OSC sequences (D2) |
 | `scripts/beacon` | Plugin script: hook handlers, COR resolver, slash command, install (D3) |
-| `shell/beacon.zsh` | Sourceable zsh snippet: switches the pane into the beacon profile and keeps its window title on the project at every prompt |
+| `shell/beacon.zsh` | Sourceable zsh snippet: makes a plain shell a beacon session in any terminal, drawing its title and mode segment at every prompt |
 | `hooks/`, `commands/` | Claude Code plugin glue, including the status panel's hooks module (`hooks/status-panel.tsx`) |
 | `rules/` | Ambient rules emitted into context at SessionStart by `hooks/emit-rules.sh` |
 | `dashboard/index.html` | Self-contained reference dashboard `serve` hosts at `/` |
@@ -125,7 +126,7 @@ beacon ships as three deliverables with a hard boundary between them:
 
 D3 invokes D2 for every iTerm2 surface change. D2 has no Claude awareness: it can be used from any caller, which keeps the seam clean for future render-target CLIs (`beacon-tmux`, `beacon-kitty`) or driver plugins.
 
-The behavioral contract for hooks vs shell is documented in [`AGENTS.md`](AGENTS.md): the plugin owns `mode` (with its note) and `activity`, and writes to its user-var slots; the shell owns the window title of a pane Claude isn't running in (`beacon_title`) and writes to a disjoint slot; the CLI is unaware of either.
+The behavioral contract for hooks vs shell is documented in [`AGENTS.md`](AGENTS.md): the plugin owns `mode` (with its note) and `activity`, and writes to its user-var slots; the shell is a session of its own in any terminal, reads its state at every prompt, and draws its title and mode segment itself; the CLI is unaware of either.
 
 `beacon wip` / `watch` / `serve` (spec §3.8) are the terminal-agnostic sessions surface on D3: they enumerate every session's state and render a snapshot (TTY, JSON, or localhost HTTP) for external dashboards rather than painting iTerm2, so they don't route through D2 and work in any terminal. `beacon serve install` keeps `serve` running under launchd/systemd. The per-session state-file directory is the single source of record: the iTerm2 paint and the sessions view both read it, and `serve` re-reads it per request, so they can't disagree.
 
@@ -133,32 +134,39 @@ The behavioral contract for hooks vs shell is documented in [`AGENTS.md`](AGENTS
 
 Two writers, and the difference between them explains every caching decision below: the shell is **one long-lived process** per pane, so a last-value sentinel in a variable is enough to skip a repaint. Every hook is a **fresh `python3`**, so a plugin-side gate only works if it lives on disk.
 
-A pane with no Claude in it pays python once, at source, and never again:
+A plain shell pays python once, at source, and only when the cached block is stale:
 
 ```mermaid
 sequenceDiagram
     participant Z as zsh
     participant K as shell-init cache
     participant P as scripts/beacon
-    participant T as iTerm2
+    participant S as state files
+    participant T as terminal
 
-    Note over Z,T: source time, once per pane
-    Z->>K: four mtime tests, all shell builtins
+    Note over Z,T: source time, once per shell
+    Z->>K: one mtime test, a shell builtin
     alt cache fresh
-        K-->>Z: data dir, badge gate
-    else stale, missing, or config deleted
+        K-->>Z: state dir, mode looks
+    else stale or missing
         Z->>P: shell-init
         P-->>K: rewrite the sourceable block
-        K-->>Z: data dir, badge gate
+        K-->>Z: state dir, mode looks
     end
-    Z->>T: SetProfile=beacon
-    Z->>T: SetBadgeFormat, only when the badge is on
-    Z->>T: set-name, via beacon-iterm, backgrounded
-    Note over Z,T: that write polls 2s for the engaged marker and yields if Claude owns the pane
+    Z->>Z: session key, one shasum of the terminal device
+    Z->>S: clear the bucket, since a new shell is a new session
 
-    Note over Z,T: every prompt, in precmd: no python, and no git once the origin is memoized
-    Z->>Z: project name, from an origin URL memoized per root
-    Z->>T: SetUserVar beacon_title, only when it changed
+    Note over Z,T: a beacon command writes state and paints nothing
+    Z->>P: beacon pause, set task, release
+    P->>S: mode, overrides
+
+    Note over Z,T: every prompt, in precmd: no python, no fork
+    Z->>S: read mode and overrides
+    Z->>T: OSC 0 title, only when it changed
+    Z->>T: mode segment in PS1, while a mode is set
+
+    Note over Z,T: preexec, while paused
+    Z->>S: drop the pause, unless the command is beacon
 ```
 
 Under Claude the shell's `precmd` can't run (Claude holds the prompt), so the hooks carry it, and the `Stop` hook is where the once-per-turn work lands:
@@ -213,9 +221,9 @@ sequenceDiagram
 
 | Cached value | Lives in | Recomputed when | Scope |
 |:---|:---|:---|:---|
-| Data dir + badge gate | `~/.config/beacon/shell-init<root>.zsh` | `scripts/beacon` or `config.json` is newer than the block, plus a presence flag, because an mtime test can't see a *deleted* config | One pane, keyed by plugin root |
+| State dir + mode looks | `~/.config/beacon/shell-init<root>.zsh` | `scripts/beacon` is newer than the block | One shell, keyed by plugin root |
 | Origin URL per project root | `_BEACON_ORIGIN_URL` | Next `exec zsh`, which is when a `git remote set-url` shows up | The shell process |
-| Last published user-var values | `_BEACON_LAST_*` sentinels | `chpwd` clears all of them | The shell process |
+| Last title sent | `_BEACON_LAST_TITLE` | Whenever the composed title differs | The shell process |
 | Last-painted surfaces | `<DATA_DIR>/state/<hash>.resolved` | Every `apply()` (this snapshot is what lets a hook skip the CLI spawn) | The session, on disk |
 | Resolved URL, label, project | `state/<hash>.resolved.url*` | SessionStart, and each `Stop` | The session, on disk |
 | Origin URL, tack routes, and tack repo labels, python side | Module dicts in `scripts/beacon` | Nothing (the process exits with the hook) | One hook invocation |

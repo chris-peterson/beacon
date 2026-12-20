@@ -735,12 +735,12 @@ BADGE_FORMAT = r"\(user.beacon_project)\(user.beacon_task)"
 TITLE_FORMAT = (r"<b>\(user.beacon_title_prefix)\(user.beacon_project)</b>"
                 r"\(user.beacon_task_nl)")
 
-# The name an *unmanaged* pane carries (TITLE-04): `beacon_title`, the shell's
-# "project else abbreviated cwd", republished every precmd and so never empty.
-# The shell sets this same template once on source, and skips it when the pane is
-# already Claude-owned — so disengagement is what hands the name back. Must stay
-# in step with the set-name call in shell/beacon.zsh.
-INTERACTIVE_TITLE_FORMAT = r"\(user.beacon_title)"
+# The name a disengaged pane carries (TITLE-04): the title the terminal last
+# set, which is the shell's (§6.5), else the working directory iTerm2 tracks
+# itself, so it is never empty. An expression rather than the auto name, since
+# iTerm2 orders a set name against a terminal-set title by which came last, and
+# this name lands by Apple Event, unordered against the shell's next prompt.
+INTERACTIVE_TITLE_FORMAT = r"\(terminalWindowName? == null ? path : terminalWindowName?)"
 
 # The prefix beacon claims in iTerm2's shared DynamicProfiles directory. Install
 # writes only names in it, and sweeps only names in it (_make_profiles).
@@ -809,6 +809,11 @@ MODE_SPECS = {
         "band": "#121117",
     },
 }
+
+# The text drawn on a mode's ribbon. The status panel restates it as its own
+# RIBBON_TEXT, since a hooks module can't read python; the shell takes it from
+# shell-init. Every band is checked against it for contrast.
+RIBBON_TEXT = "#f8f8f2"
 
 # Every mode has a spec, so this mapping is also the list of valid values —
 # the same single-sourcing ACTIVITIES gets from ACTIVITY_TO_COLOR_STATE.
@@ -1089,14 +1094,28 @@ def _guest_seed() -> str | None:
     return seed if (STATE_DIR / f"{_hash_seed(seed)}.guest_of").exists() else None
 
 
+def _in_claude_session() -> bool:
+    """Whether this process acts for a Claude session: a hook (cmd_hook exports
+    the payload's id), a tool subprocess Claude Code spawned, or serve acting on
+    a session's pane. Otherwise it is a plain shell's, whose session is its
+    terminal and whose surfaces the shell draws itself from state (§6.5)."""
+    return bool(getattr(_PANE, "guid", None) or os.environ.get("CLAUDE_CODE_SESSION_ID"))
+
+
 def _session_seed() -> str | None:
+    # A plain shell's session is its terminal device, the one identity every
+    # terminal gives a pane, and the one shell/beacon.zsh hashes ($TTY) to find
+    # the state it draws. Keying it on ITERM_SESSION_ID instead would hand a
+    # shell the bucket of whichever Claude last ran in the pane, and leave every
+    # other terminal's shell on a key the snippet can't compute.
+    if not _in_claude_session():
+        return _tty_name()
     # Per-pane on iTerm2; elsewhere fall back to Claude Code's session id, which
     # every in-session tool subprocess carries as CLAUDE_CODE_SESSION_ID on any
     # platform. cmd_hook synthesizes the same `claude-session:<id>` form into
     # ITERM_SESSION_ID, so a bare in-session `beacon set` and the hooks that run
     # alongside it resolve to one bucket on non-iTerm terminals (Windows, plain
-    # Linux). A real tty is the last resort; the shared "default" only when none
-    # of these exist — without this, concurrent windows cross-wire their state.
+    # Linux).
     iterm = os.environ.get("ITERM_SESSION_ID")
     if iterm:
         # Real iTerm ids are `wNtNpN:GUID`; seed on the GUID, not the full id.
@@ -1120,11 +1139,14 @@ def _session_seed() -> str | None:
 
 def _tty_name() -> str | None:
     # os.ttyname is absent on Windows (AttributeError) and raises OSError when
-    # fd 0 isn't a tty; either way there's no tty-derived id to offer.
-    try:
-        return os.ttyname(0)
-    except (OSError, AttributeError):
-        return None
+    # the fd isn't a tty. Any standard stream will do: `… | beacon set task x`
+    # still names its shell's terminal on stdout.
+    for fd in (0, 1, 2):
+        try:
+            return os.ttyname(fd)
+        except (OSError, AttributeError):
+            continue
+    return None
 
 
 def _iterm_cache_key() -> str | None:
@@ -1331,7 +1353,9 @@ def write_mode(name: str, note: str = "", by: str = "",
         mode["by"] = by
     if parked:
         mode["parked"] = parked
-    write_state("mode", json.dumps(mode, indent=2))
+    # Unescaped: shell/beacon.zsh reads this file at every prompt without a
+    # JSON parser, and a note's non-ASCII text is the text it prints.
+    write_state("mode", json.dumps(mode, indent=2, ensure_ascii=False))
 
 
 def _mode_by(raw: object) -> str:
@@ -2844,30 +2868,54 @@ def _git_rev_ok(root: Path, ref: str) -> bool:
 
 
 def cmd_data_dir(_args):
-    """Print the resolved data dir — consumed by shell/beacon.zsh to
-    derive its cache path on source."""
+    """Print the resolved data dir, the one every caller computes (§6.2)."""
     sys.stdout.write(f"{DATA_DIR}\n")
 
 
 def cmd_shell_init(_args):
     """Print the source-time answers shell/beacon.zsh needs, as a zsh-sourceable
-    block. The data dir and the badge were separate subcommands, which cost two interpreter startups in
-    every new terminal — the largest single item in that file's budget. The shell
-    caches this block and regenerates it only when an input file is newer, so the
-    steady state spawns nothing at all."""
-    badge = str(_load_config().get("badge", "")).strip().lower()
-    on = "1" if badge in ("1", "true", "on", "yes") else ""
-    # Whether a config existed when this block was built. An mtime test alone
-    # can't see a config that was deleted — nothing is newer than the cache
-    # afterwards — which would strand the shell on the settings it used to have.
-    had_config = "1" if _config_file().exists() else ""
-    rich = "1" if _rich_tabs() else ""
+    block (CMD-27): where the session state lives, and how each mode draws.
+    Asking python costs an interpreter startup, in every new terminal — the
+    largest single item in that file's budget — so the shell caches this block
+    and regenerates it only when this script is newer, and the steady state
+    spawns nothing at all. Nothing here reads the user config, so the cache
+    needs no other input."""
     sys.stdout.write(
-        f"_BEACON_DATA_DIR={shlex.quote(str(DATA_DIR))}\n"
-        f"_BEACON_BADGE_ON={shlex.quote(on)}\n"
-        f"_BEACON_RICH_TABS={shlex.quote(rich)}\n"
-        f"_BEACON_INIT_HAD_CONFIG={shlex.quote(had_config)}\n"
+        f"_BEACON_STATE_DIR={shlex.quote(str(STATE_DIR))}\n"
+        f"_BEACON_RIBBON_TEXT={shlex.quote(_sgr_rgb(RIBBON_TEXT))}\n"
+        f"typeset -ga _BEACON_AUTO_RESUME=({' '.join(sorted(AUTO_RESUME_MODES))})\n"
+        "typeset -gA _BEACON_MODES=()\n"
+        + "".join(f"_BEACON_MODES[{shlex.quote(key)}]={shlex.quote(value)}\n"
+                  for key, value in _shell_mode_table().items())
     )
+
+
+def _sgr_rgb(hex6: str) -> str:
+    """`#rrggbb` as the `r;g;b` an SGR 38;2 / 48;2 sequence takes."""
+    h = hex6.lstrip("#")
+    return ";".join(str(int(h[i:i + 2], 16)) for i in (0, 2, 4))
+
+
+def _shell_mode_table() -> dict[str, str]:
+    """MODE_SPECS flattened for the shell's associative array (CMD-27): a
+    `<mode>.glyph` / `.label` / `.band` key per mode, and the look a writer
+    other than the user gets under `<mode>.<by>.<field>` (the sweep's park,
+    STATE-16), so the shell looks a stored mode up by the two fields it holds. A
+    band is the `r;g;b` the ribbon's SGR takes; a mode with none has no key,
+    which is the shell's cue to print its ribbon unfilled."""
+    table: dict[str, str] = {}
+
+    def put(prefix: str, spec: dict) -> None:
+        for field in ("glyph", "label"):
+            table[f"{prefix}.{field}"] = spec[field]
+        if spec.get("band"):
+            table[f"{prefix}.band"] = _sgr_rgb(spec["band"])
+
+    for mode, spec in MODE_SPECS.items():
+        put(mode, spec)
+        if spec.get("inactive"):
+            put(f"{mode}.{PARKED_BY}", _mode_spec(mode, PARKED_BY))
+    return table
 
 
 def cmd_json(_args):
@@ -6596,8 +6644,8 @@ def _apply_rich(state: dict, prev: dict, color_state: str) -> None:
     #   beacon_project   the badge (BADGE-02 / -11 / -12)
     #   beacon_task      the badge, carrying its own separator so an empty task
     #                    collapses without a trailing one (BADGE-03)
-    # anchor's iTerm2 review split copies beacon_label (else the shell's
-    # beacon_title) and beacon_task_line onto the pane it selects, by name,
+    # anchor's iTerm2 review split copies beacon_label and beacon_task_line
+    # onto the pane it selects, by name,
     # since AppleScript can't list a session's variables: renaming either one
     # blanks the tab for the length of a review.
     task_text = state["task"]
@@ -6646,7 +6694,11 @@ def _resolve_for_display() -> dict:
 
 def render():
     ensure_initialized()
-    apply(_resolve_for_display())
+    # A plain shell paints its own surfaces from state at its next prompt
+    # (§6.5), in whatever terminal it runs in, so a command typed there only
+    # writes the state.
+    if _in_claude_session():
+        apply(_resolve_for_display())
 
 
 # --- subcommands ---
@@ -6776,29 +6828,40 @@ def _disengage() -> None:
     _clear_cc_signals()
     remove_state("opening_command")
     remove_state("first_prompt")
-    remove_state("title_reasserted")
     remove_engagement_marker()
     remove_state("resolved")
+    if not _in_claude_session():
+        # A plain shell's `clear`: its surfaces are drawn from the state just
+        # dropped, at the next prompt (§6.5), so there is no pane to unpaint.
+        return
+    profile = read_state("iterm_profile")
+    remove_state("iterm_profile")
     remove_state("tty")
     _cli("clear")
     if caller_badge:
         _cli("badge-format", _badge_format_for({}, _badge_enabled()))
     if _rich_tabs():
         # Unset, not blanked: rich line 1 reads `beacon_label` while it is set
-        # and the shell's `beacon_title` once it isn't (TITLE-08), which is what
+        # and the terminal-set title once it isn't (TITLE-08), which is what
         # hands the pane's label back to the shell.
         _cli("uservar", "beacon_label")
         _cli("uservar-batch", "beacon_task_line=", "beacon_project=", "beacon_task=")
         return
-    # Hand the name back to the interactive template (TITLE-04) *before* blanking
-    # the badge user vars. Order is load-bearing: the vars are
-    # everything TITLE_FORMAT interpolates, so a pane left on the managed template
-    # with them blanked renders a blank tab label and blank OS window title. The
-    # shell's own set-name is a one-shot at source time that skipped this pane (it
-    # was engaged) and never re-runs, so nothing else reclaims the name — and
-    # `_cli` swallows failures, so a handback that ran last and failed would strand
-    # the pane blank for the rest of its life. Blanking last means an interrupted
-    # disengage leaves a stale label rather than an empty one.
+    # Hand the pane back (TITLE-04) *before* blanking the user vars. Order is
+    # load-bearing: the vars are everything TITLE_FORMAT interpolates, so a pane
+    # left on the managed name with them blanked renders a blank tab label and
+    # blank OS window title, and `_cli` swallows failures, so a handback that ran
+    # last and failed would strand the pane blank for the rest of its life.
+    #
+    # The handback is the profile the pane opened with. The `beacon` profile
+    # refuses terminal-set titles (TITLE-03), and iTerm2 drops such a title
+    # before it reaches any variable a name could read, so a pane left on it
+    # could never show the shell's title again. Switching keeps the session
+    # name (iTerm2 switches with `preservingName`), so the name is handed back
+    # too, on every path: left alone it is TITLE_FORMAT, blank once the vars
+    # below are.
+    if profile:
+        _cli("set-profile", profile)
     _set_session_title(INTERACTIVE_TITLE_FORMAT)
     _cli("uservar", "beacon_project", "")
     _cli("uservar", "beacon_task", "")
@@ -7153,7 +7216,6 @@ def _wipe_session_for_fresh_start() -> None:
     remove_state("latest_turn_full")
     remove_state("opening_command")
     remove_state("first_prompt")
-    remove_state("title_reasserted")
     # STATUS-03: the accumulated list is scoped to one Claude session, but
     # the state keys on the pane — without this, a fresh session inherits the
     # previous tenant's deliverables and the footer credits it with work it
@@ -7786,7 +7848,12 @@ def cmd_status_panel(args):
     """STATUS-06: everything the status panel draws for this session, as one
     JSON object: the head row, and the status lines under it (`lines`,
     STATUS-01). One process per poll, since the panel polls every session."""
-    print(json.dumps(_status_panel_payload(asking=args.session)))
+    # The panel always asks for a Claude session, so key it as one even if the
+    # hooks module's env leaves the id out; without it the lookup would take
+    # the plain-shell path and read the terminal's bucket instead.
+    if args.session and not os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        os.environ["CLAUDE_CODE_SESSION_ID"] = args.session
+    print(json.dumps(_status_panel_payload(asking=args.session, root=args.root)))
 
 
 def _status_panel_review() -> dict | None:
@@ -7802,18 +7869,33 @@ def _status_panel_review() -> dict | None:
     return {**REVIEW_PANEL, "target": _display_safe(target, limit=None), "href": href}
 
 
-def _status_panel_payload(asking: str | None = None) -> dict:
+def _same_dir(a: str | None, b: str | None) -> bool:
+    try:
+        return bool(a and b) and Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return False
+
+
+def _status_panel_payload(asking: str | None = None, root: str | None = None) -> dict:
     # After a `/clear` the pane's state is the ended session's until the fresh
     # start's hook wipes it (HOOK-08a), so the session asking sees only what
-    # outlives a conversation: the project, the branch, and the buttons. The id
+    # outlives a conversation: the project, the branch, and the buttons. Only
+    # where the two share a directory, though: a `claude` started somewhere else
+    # in the same pane is no continuation, and the old project would name the
+    # wrong one until its hook lands. `settling` asks the panel to read again
+    # soon rather than at the next poll. The id
     # is read before the head, which reads task and mode and then runs git: the
     # hook writes the new id ahead of its wipe, so an id read after the head
     # could match while the task and mode read were still the old session's.
     recorded = read_state("claude_session_id")
     head = _status_panel_head()
     if asking and recorded and asking != recorded:
-        return {**head, "task": None, "mode": None, "review": None, "lines": [],
-                "stack_order": None, "stack_order_line": None}
+        stale = {"task": None, "mode": None, "review": None, "lines": [],
+                 "stack_order": None, "stack_order_line": None, "settling": True}
+        if root is not None and not _same_dir(head.get("anchor_cwd"), root):
+            stale.update(project=None, branch=None, branch_sync="", branch_slot=None,
+                         branch_url=None, forge=None, anchor_cwd=None)
+        return {**head, **stale}
     review = _status_panel_review()
     # A mode with a ribbon carries its note there, so line 1 doesn't repeat it.
     ribbon = bool(head["mode"] and head["mode"]["band"])
@@ -9480,6 +9562,18 @@ def _record_focus_handle() -> None:
             write_state("iterm_session_id", guid)
 
 
+def _record_pane_profile() -> None:
+    """TITLE-04: the profile the pane opened with, which disengagement switches
+    back to. iTerm2 exports it to the pane's processes as ITERM_PROFILE; the
+    engaged pane is on `beacon` (RENDER-07), so it is read before the first
+    render rather than asked of the pane later."""
+    profile = os.environ.get("ITERM_PROFILE") or ""
+    if profile and profile != BASE_PROFILE_NAME:
+        write_state("iterm_profile", profile)
+    else:
+        remove_state("iterm_profile")
+
+
 def _pane_held_by_other(claude_sid: str, source: str) -> bool:
     """HOOK-12: whether this SessionStart belongs to a `claude` nested inside a
     session that already holds the pane.
@@ -9635,6 +9729,7 @@ def cmd_hook(args):
             if permission_mode:
                 write_state("permission_mode", permission_mode)
         _record_focus_handle()
+        _record_pane_profile()
         _record_pane_tty()
         anchored = read_state("anchor.cwd") if source in MID_SESSION_START_SOURCES else ""
         if anchored:
@@ -9824,23 +9919,6 @@ def cmd_hook(args):
 
     render()
 
-    # WINDOW-TITLE (TITLE-04): the interactive shell sets the session name once
-    # on source (shell/beacon.zsh), backgrounded — so its write can land AFTER
-    # the plugin's SessionStart set-name and revert an engaged pane's title to
-    # the shell's INTERACTIVE_TITLE_FORMAT template. render() only (re)sets
-    # the name on a profile swap, so reclaim it once on the first turn boundary
-    # (by then the launch-time shell write has settled). It's a one-shot: after
-    # SessionStart nothing else clobbers the name (the shell never re-sources
-    # while Claude holds the pane, and swaps are covered in apply()), so a flag
-    # keeps this off every subsequent turn — an Apple Event is too costly to
-    # spend per turn for a launch-only race. A fresh start / disengage clears the
-    # flag so the next engagement re-arms it. A rich tab (TITLE-08) sets no
-    # session name, so there is nothing to reclaim.
-    if (event in ("UserPromptSubmit", "Stop")
-            and not read_state("title_reasserted") and not _rich_tabs()):
-        _set_session_title()
-        write_state("title_reasserted", "1")
-
 
 # --- argparse ---
 
@@ -9917,7 +9995,11 @@ def _build_parser() -> "argparse.ArgumentParser":
                              "the head row and the status lines")
     sp.add_argument("--session", metavar="ID",
                     help="the Claude session asking; state written for another answers "
-                         "only the project, the branch, and the buttons")
+                         "only the project, the branch, and the buttons, and those only "
+                         "when that session started in --root")
+    sp.add_argument("--root", metavar="DIR",
+                    help="where the session asking started, which the ended session's "
+                         "project must match to be drawn for it")
 
     sp = sub.add_parser("release",
                         help="enter release mode (ship-it flow in progress) with an optional note")

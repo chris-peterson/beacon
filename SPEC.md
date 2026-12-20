@@ -7,6 +7,8 @@ beacon surfaces that state two ways:
 - a **terminal-agnostic sessions view** (§3.8): `wip` / `watch` / `serve` read every session's state and render it as a snapshot, a live TTY view, or a localhost HTTP feed for an external dashboard. A session row in that dashboard can be clicked to focus its window (§3.9). The sessions view paints no per-pane surface, so it works in any terminal with Python 3.
 - an **iTerm2 per-pane render adapter** (§4): it paints a single session's state onto its own pane (tab label and color, and an opt-in badge) so the user can scan many panes without focusing each.
 
+A plain zsh is a session of its own (§6.5): the shell integration draws its mode and note, project, and task at every prompt, as the window title and a segment ending its prompt, in any terminal.
+
 Inside each Claude Code session, the **status panel** (§4.9) draws that session's own project, branch, task, and work in the band above the prompt, along with its declared mode (STATUS-09), in any terminal. Through 2.x the same context went to Claude Code's `statusLine` row and an iTerm2 status bar; 3.0 retired both for the panel. "The row" in §4.9 is the status panel's lines, which the `statusLine` row carried first.
 
 This document specifies requirements in [EARS](https://alistairmavin.com/ears/) form. §3 is render-agnostic and applies to any adapter; §4 collects the iTerm2-specific implementation (macOS, zsh).
@@ -82,13 +84,13 @@ A surface where signal state becomes visible. Two ship today: the render-agnosti
 
 ### 1.5 Render collaborators
 
-Three components write to iTerm2:
+Three components paint:
 
 - **CLI** (`beacon-iterm`): a stateless executable that translates simple commands into iTerm2 control operations: escape sequences written to `/dev/tty` for the painted surfaces, and Apple Events for out-of-band actions like focusing a session. Knows nothing about signals, sessions, or projects. The only writer that touches iTerm2 directly.
 - **Plugin** (`beacon`): a Claude Code plugin reacting to hooks and slash commands. Resolves signals through a chain-of-responsibility engine, then invokes the CLI to surface results. Owns `mode` (with its note) and `activity`.
-- **Shell integration**: a sourceable zsh snippet shipped with the plugin. Owns `project` and `branch`, refreshed on every prompt. Calls the CLI directly to publish user vars; never goes through the plugin.
+- **Shell integration**: a sourceable zsh snippet shipped with the plugin. It makes a plain shell a session of its own, keyed on its terminal device, and draws that session's state at every prompt with sequences any terminal takes: an OSC 0 title and a mode segment ending the prompt (§6.5). It reads the state files `beacon` writes; it calls neither the plugin nor the CLI.
 
-The plugin and shell write to disjoint user-var slots, so neither overwrites the other. The badge format (set once on the iTerm2 profile) consumes the relevant slots and re-evaluates whenever any var changes.
+The shell writes no user var, so the plugin's slots are its own, and an engaged pane's profile refuses the shell's title (TITLE-03), so the two never contend for a surface. The badge format (set once on the iTerm2 profile) consumes the relevant slots and re-evaluates whenever any var changes.
 
 ### 1.6 Provider
 
@@ -274,7 +276,7 @@ On the Stop hook (end of each turn), the plugin shall re-resolve and persist `re
 
 #### `HOOK-09`
 
-When a Claude session ends (SessionEnd hook), the plugin shall disengage the pane (BADGE-14): blank the badge user vars, drop a caller's badge (BADGE-16), revert badge and tab color to default, hand the session name back to the interactive template (`\(user.beacon_title)`, TITLE-04; blanking the badge user vars empties everything the managed name interpolates, so a name left on that template renders the tab label and OS window title *blank*, which is broken rather than unmanaged), and remove the engagement marker and the resolved snapshot, so an exited session leaves the pane looking unmanaged rather than carrying its last-painted color and text. The plugin shall skip disengagement for the `clear` and `resume` end reasons: `clear` is immediately followed by a fresh SessionStart (HOOK-08a) that re-engages the same pane, and `resume` suspends the session expecting its state to persist. Rationale: the badge marks a live session; once the session is gone the shell resumes ownership of the window title (§6.5) but per BADGE-02 never writes `beacon_project` / `beacon_task` or the badge color, so without this hook the last Claude-painted badge persists indefinitely. No profile swap is needed on the way out: a mode paints nothing on the pane (RENDER-05, retired), so an engaged pane already sits on the base `beacon` profile whatever mode the session ended in. SessionEnd is best-effort: it does not fire on a hard crash or `kill -9`; HOOK-03c and the next session's HOOK-08a wipe remain the backstops for state a missed SessionEnd would leave behind. While `tab.rich` is on (TITLE-08) the plugin shall hand the label back by **unsetting** `beacon_label` and blanking `beacon_task_line`, `beacon_project`, and `beacon_task` in place of the session-name handback, since a rich tab sets no session name: line 1 then reads the shell's `beacon_title`.
+When a Claude session ends (SessionEnd hook), the plugin shall disengage the pane (BADGE-14): blank the badge user vars, drop a caller's badge (BADGE-16), revert badge and tab color to default, hand the pane back to the profile it opened with (TITLE-04; blanking the badge user vars empties everything the managed name interpolates, so a pane left on that name renders the tab label and OS window title *blank*, which is broken rather than unmanaged), and remove the engagement marker and the resolved snapshot, so an exited session leaves the pane looking unmanaged rather than carrying its last-painted color and text. The plugin shall skip disengagement for the `clear` and `resume` end reasons: `clear` is immediately followed by a fresh SessionStart (HOOK-08a) that re-engages the same pane, and `resume` suspends the session expecting its state to persist. Rationale: the badge marks a live session; once the session is gone the shell's own title shows again (§6.5), but the shell per BADGE-02 never writes `beacon_project` / `beacon_task` or the badge color, so without this hook the last Claude-painted badge persists indefinitely. SessionEnd is best-effort: it does not fire on a hard crash or `kill -9`; HOOK-03c and the next session's HOOK-08a wipe remain the backstops for state a missed SessionEnd would leave behind. While `tab.rich` is on (TITLE-08) the plugin shall hand the label back by **unsetting** `beacon_label` and blanking `beacon_task_line`, `beacon_project`, and `beacon_task` in place of the session-name handback, since a rich tab sets no session name: line 1 then reads the terminal-set title.
 
 #### `HOOK-10`
 
@@ -415,6 +417,8 @@ The note is **not** general session recall context, and STATE-02 no longer claim
 #### `STATE-04`
 
 When the user submits a prompt and the declared mode is `pause`, the plugin shall leave that mode (dropping its note with it) before processing the prompt's activity write. `release`, `retro`, and `done` are not auto-left: they are deliberate declarations the user expects to persist until explicitly ended. A prompt the harness injects (a leading angle-bracket tag, such as `<task-notification>` when background work finishes) is not the user submitting and leaves the pause in place. Rationale: pause means "I'm stepping away", and a returning prompt is the natural resume signal for that and nothing else; a background shell or agent finishing after the user parked the session would otherwise end the pause before they came back.
+
+In a plain shell (§6.5) the returning prompt is the next command: when a command line is about to run and the shell's declared mode is `pause`, the shell integration shall leave the mode before it runs, as `status dev` does. A command line led by `beacon` doesn't count, so the command that set or reads the pause keeps it.
 
 **STATE-04a (retired).** A prompt whose leading text matched a pause-intent pattern (`brb`, `stepping away`, `break 'til 4`, …) applied the full pause flow with the prompt as its note. Across three months of live state it authored **zero** of the notes on disk: every one came from an explicit `pause` / `release` / `retro` / `done`. Its two headline triggers had also come to mean the opposite thing: an agent instructed to keep working unattended while the user steps away would have its pane parked, marked `⏸`, and exempted from the sessions view's activity window (WIP-03) at exactly the moment it was working hardest with nobody watching.
 
@@ -622,9 +626,9 @@ The name carries the plugin rather than reading `/beacon:install` because a bare
 
 #### `CMD-27`
 
-When the user invokes `shell-init`, the plugin shall print the source-time values `shell/beacon.zsh` needs (the resolved `<DATA_DIR>`, the badge gate (BADGE-15), whether rich tabs are on (`_BEACON_RICH_TABS`, TITLE-08, empty when off), and whether a user config existed when the block was built) as a shell-quoted, zsh-sourceable block on stdout.
+When the user invokes `shell-init`, the plugin shall print the source-time values `shell/beacon.zsh` needs as a shell-quoted, zsh-sourceable block on stdout: the state directory under `<DATA_DIR>` (§6.2), the modes STATE-04 leaves on the next command, the ribbon's text color, and each mode's glyph, label, and ribbon band from `MODE_SPECS`, with the look a writer other than the user gets (STATE-16) keyed by that writer.
 
-Sourcing the shell integration asked for these one subcommand at a time, and each answer cost a python interpreter startup in every new terminal. One subcommand pays that startup once, and the shell caches the block on disk, regenerating it only when the plugin script or the user config is newer than the cache, so the steady state spawns nothing. The cache is keyed by plugin root, so a marketplace install and a working tree each keep their own block, built from their own script. The config-presence flag is what an mtime test cannot supply: a *deleted* config leaves nothing newer than the cache, so without it the shell would keep the settings that file used to carry.
+Asking python costs an interpreter startup in every new terminal, so the shell caches the block on disk and regenerates it only when the plugin script is newer than the cache, and the steady state spawns nothing. The cache is keyed by plugin root, so a marketplace install and a working tree each keep their own block, built from their own script. Nothing in the block reads the user config, so the script is the cache's only input.
 
 #### `CMD-28`
 
@@ -1043,6 +1047,7 @@ When invoked as `beacon-iterm configure`, the CLI shall audit the app-wide iTerm
 
 | Setting | Key | Type | Want | Why |
 |:---|:---|:---|:---:|:---|
+| Shells may title their tab | `Allow Title Setting`, in the profile a new shell opens with | boolean | `1` (unset is on) | a plain shell titles itself with OSC 0 (§6.5), which iTerm2 drops on a profile that refuses terminal-set titles. The profile is the default, or, while `beacon` is the default (CLI-18d), the one it inherits from: `beacon` itself refuses them on purpose (TITLE-03). It is the one key of a user's own profile beacon writes: `defaults` can't reach into `New Bookmarks`, so the write puts the array back with only that key changed, and a default that is no saved profile is left alone |
 | Tab bar always visible | `HideTab` | boolean | `0` | iTerm2 hides the bar at one tab per window (where a single-pane session lives), taking the tab color and two-line label with it |
 | Minimal tab style | `TabStyleWithAutomaticOption` | integer | `5` | Minimal paints the state color as the tab's whole background rather than a tint, which is the most legible the signal gets in a left strip; beacon's tab weights (TAB-04) are tuned for that area. `5` is `TAB_STYLE_MINIMAL` in iTerm2's own enum; the Theme popup's item order is *not* the enum, so the value comes from the enum |
 | Tabs on the left | `TabViewType` | integer | `2` | a tall left strip is the natural home for many tabs; the tab color reads as a scannable column |
@@ -1100,6 +1105,8 @@ Given `--rich-tabs on` (default `off`), `configure` shall recommend the layout a
 | beacon is the default profile | `Default Bookmark Guid` | string | the `beacon` profile's Guid | iTerm2 draws a window's rich tab lines from the profile the window opened with, not from the profile its session runs; a window opened in any other profile shows none of beacon's lines. The `beacon` profile inherits everything else from the profile that was the default before it (§6.6), so the change is the lines and the badge sizing alone |
 
 and shall drop the rows that exist only to fit or render a two-line session name: `DefaultTabBarHeight`, `CompactMinimalTabBarHeight`, `HTMLTabTitles`, `ShowPaneTitles`, and `ShowWindowNameBesideTabs`. `--tab-vertical-padding` (CLI-18b) and `--pane-title-bar` (CLI-18c) have nothing left to act on and shall change nothing. Every other row, and the tab-style substitution, is CLI-18's. The CLI states the Guid itself (`BEACON_PROFILE_GUID`), as `iterm/profile.json.template` declares it, rather than read the plugin's files, and writes it typed `-string`. The plugin passes `tab.rich` from the user config (CMD-32), and the restart and deferred-write helpers carry it across the quit.
+
+Given `--rich-tabs off`, `configure` shall lead instead with the hand-back: `Default Bookmark Guid` shall not name the `beacon` profile, and the write shall set it to the profile `beacon` inherits from (§6.6), found by `Dynamic Profile Parent GUID`, else by `Dynamic Profile Parent Name` among the user's saved profiles. A default the user chose is aligned and left alone, and with no parent found the write changes nothing and names the setting to change by hand, since deleting the key would let iTerm2 pick a default of its own. Rationale: with rich tabs off, `beacon` is only an engaged Claude pane's profile, and it refuses terminal-set titles (TITLE-03), so as the default it opens every pane on a profile where a plain shell can't title itself (§6.5). Turning rich tabs off used to leave it there.
 
 Rationale: a rich tab takes its height from the line layout the profile declares and the font size, so there is no height left to derive; its label is no title, so neither the HTML-titles switch nor a pane's or window's one-line title strip reaches it. What it needs that the session-name label didn't is to be drawn at all, which is the default profile's job.
 
@@ -1171,7 +1178,7 @@ The plugin distribution shall include a sourceable shell integration (`shell/bea
 
 #### `BADGE-02`
 
-The plugin shall be the sole writer of `beacon_project`. The shell integration shall not publish `beacon_project` from precmd or chpwd; the badge text follows intentional signals (user overrides via `set project`, SessionStart anchor via HOOK-08) rather than the user's current working directory.
+The plugin shall be the sole writer of `beacon_project`. The shell integration shall publish no user var at all (§6.5); the badge text follows intentional signals (user overrides via `set project`, SessionStart anchor via HOOK-08) rather than the user's current working directory.
 
 #### `BADGE-03`
 
@@ -1239,7 +1246,7 @@ While no beacon-aware action has occurred in a pane, the plugin shall leave the 
 
 #### `BADGE-15`
 
-The pane badge shall be **opt-in and off by default**. The tab carries the identity: its color is the activity state (RENDER-04), its glyph is the mode (TITLE-06), and its two-line label is `project` over `task` (TITLE-05), so painting the badge with the same `project`/`task` is redundant in a tabs workflow. All badge machinery is retained (`BADGE_FORMAT`, the `COLOR_PALETTE`, the `badge-color` / `badge-format` CLI verbs, the profile's `Badge Text`); `"badge": "on"` in `~/.config/beacon/config.json` re-enables it. The toggle is gated at all three paint sites: the profile's `Badge Text` (always empty), the plugin's `apply` (which skips both `badge-format` and `badge-color` when off, while the tab color stays unconditional), and the shell's source-time `SetBadgeFormat`, which reads it from the `shell-init` block (CMD-27). Read once (at source in the shell, once per `apply` in the plugin), never in the per-prompt hot path. The toggle governs the `project` / `task` text only: a caller's badge (BADGE-16) shows with it off.
+The pane badge shall be **opt-in and off by default**. The tab carries the identity: its color is the activity state (RENDER-04), its glyph is the mode (TITLE-06), and its two-line label is `project` over `task` (TITLE-05), so painting the badge with the same `project`/`task` is redundant in a tabs workflow. All badge machinery is retained (`BADGE_FORMAT`, the `COLOR_PALETTE`, the `badge-color` / `badge-format` CLI verbs, the profile's `Badge Text`); `"badge": "on"` in `~/.config/beacon/config.json` re-enables it. The toggle is gated at both paint sites: the profile's `Badge Text` (always empty) and the plugin's `apply` (which skips both `badge-format` and `badge-color` when off, while the tab color stays unconditional). Read once per `apply`. The toggle governs the `project` / `task` text only: a caller's badge (BADGE-16) shows with it off.
 
 #### `BADGE-16`
 
@@ -1410,11 +1417,11 @@ iTerm2 3.7.10 offers a second channel, **rich tab content**: lines a profile dec
 
 #### `TITLE-01`
 
-While a Claude session is engaged on an iTerm2 profile, beacon shall set the session name so the tab label reads `project` over `task` (two lines, TITLE-05) and the single-line OS window title shows `project`. The title shall persist across Claude Code renders (including a `/rename` or an auto-generated title) for the lifetime of the session. Interactive (non-Claude) panes have no task, so the shell integration sets their title to the project when in one and the abbreviated cwd otherwise (a `beacon_title` var carrying that "project else cwd" value, mirroring the badge's value-level cwd fallback per BADGE-04); otherwise the `Allow Title Setting: false` profile (TITLE-03) would leave a plain shell showing the profile name, or a blank title outside any project. While `tab.rich` is on, neither the plugin nor the shell shall set the session name: the plugin publishes TITLE-08's vars instead, and rich line 1 reads the shell's `beacon_title` directly.
+While a Claude session is engaged on an iTerm2 profile, beacon shall set the session name so the tab label reads `project` over `task` (two lines, TITLE-05) and the single-line OS window title shows `project`. The title shall persist across Claude Code renders (including a `/rename` or an auto-generated title) for the lifetime of the session. A plain shell titles itself (§6.5) with OSC 0, in any terminal that honors it: the declared mode's glyph, the project (an override, else the project the cwd is in, else the abbreviated cwd, so it is never blank), and the task override when one is set. It never sets the iTerm2 session name. While `tab.rich` is on, the plugin shall set no session name either: it publishes TITLE-08's vars instead, and rich line 1 falls back to the terminal-set title.
 
 #### `TITLE-02`
 
-The window title shall be sourced from the iTerm2 **session name**, *not* the profile name: the `beacon` profile sets `Title Components` to the session-name component alone (no job / working-dir / tty, which would surface the long `node …/mcp-remote …` command line of a Claude session), and the session name holds the interpolated two-line title template `<b>\(user.beacon_title_prefix)\(user.beacon_project)</b>\(user.beacon_task_nl)` (TITLE-04 / TITLE-05) on an engaged Claude pane, or `\(user.beacon_title)` on an interactive pane (TITLE-01). The dynamic profile's own `Name` on disk (the switch key `set-profile` matches, §6.6) is unchanged, so profile switching keeps working. iTerm2 does, however, implement the AppleScript session `name` as a **session-scoped override of that session's copy of the profile `Name` key**, so on an engaged pane the session's effective profile name *is* the title template; §6.10 caveat 7 records what that costs. While `tab.rich` is on, the profile leaves `Title Components` to its parent (§6.6), and the window title is whatever the user's profile and Claude Code make it.
+The window title shall be sourced from the iTerm2 **session name**, *not* the profile name: the `beacon` profile sets `Title Components` to the session-name component alone (no job / working-dir / tty, which would surface the long `node …/mcp-remote …` command line of a Claude session), and the session name holds the interpolated two-line title template `<b>\(user.beacon_title_prefix)\(user.beacon_project)</b>\(user.beacon_task_nl)` (TITLE-04 / TITLE-05) on an engaged Claude pane. The dynamic profile's own `Name` on disk (the switch key `set-profile` matches, §6.6) is unchanged, so profile switching keeps working. iTerm2 does, however, implement the AppleScript session `name` as a **session-scoped override of that session's copy of the profile `Name` key**, so on an engaged pane the session's effective profile name *is* the title template; §6.10 caveat 7 records what that costs. While `tab.rich` is on, the profile leaves `Title Components` to its parent (§6.6), and the window title is whatever the user's profile and Claude Code make it.
 
 #### `TITLE-03`
 
@@ -1422,9 +1429,9 @@ The `beacon` profile shall disable iTerm2's honoring of terminal-set titles (`Al
 
 #### `TITLE-04`
 
-The session name shall be the interpolated two-line title template (`TITLE_FORMAT`, TITLE-05), distinct from the badge template (`BADGE_FORMAT`, BADGE-01) so the two-line tab label and the single-line badge format independently; iTerm2 re-evaluates it as the `beacon_project` / `beacon_task_nl` / `beacon_title_prefix` user vars change, so beacon re-sets it on the first render, whenever a profile swap resets the name (RENDER-07), and once on the first turn boundary (`UserPromptSubmit` / `Stop`) after each (re)engagement, never on the high-frequency tool hooks (`PreToolUse` / `PostToolUse`), for the NFR-performance reason (§5.1). The session name is a single shared surface with no disjoint-slot separation (§6.5): the interactive shell also writes it once at startup (TITLE-01), to `\(user.beacon_title)`, backgrounded. To keep that write from clobbering an engaged pane, the shell **defers to the plugin**: before writing, its backgrounded job checks once for the pane's engagement marker (the same GUID-keyed marker the badge gate, BADGE-14, uses) and skips its `set-name` entirely when the pane is already Claude-owned, so on an engaged pane the plugin is the sole writer of the name and there is nothing left to race. A shell whose environment sets `CLAUDECODE` shall skip the write without consulting the marker: Claude Code sets it on every shell it spawns, each of which runs inside the pane Claude holds. The marker check misses one of them: the shell Claude Code starts on its first Bash call to snapshot the user's setup sources the snippet with a terminal, after the first-turn re-assertion has already fired, and while two installs run at once the data dir it resolves (§6.2) can be the other install's, which holds no marker for the pane. That write would leave the pane on the one-line interactive title for the rest of the session, and iTerm2 3.7.5+ then draws Claude Code's status word (RENDER-06b) on line 2 where the task belongs. The check shall not wait for the marker: a deferred write is the one that lands last, which strands an engaged pane on the interactive title (the race it was meant to avoid), and it would cost every ordinary tab the full wait, since a pane that never engages never gets a marker at all. The first-turn re-assertion remains as a backstop for the reverse ordering (the shell wrote `beacon_title` *before* the pane engaged), reclaiming plugin ownership on the first turn boundary. It is a **one-shot**: a persisted flag fires it once and suppresses it on every later turn (the shell never re-sources while Claude holds the pane, so nothing clobbers the name afterward), and a fresh-start wipe (HOOK-08a) or disengagement (HOOK-09) clears the flag so the next engagement re-arms it. This keeps plugin ownership of the Claude-pane title without spending an Apple Event per turn. While `tab.rich` is on, neither writer sets the session name and there is no re-assertion: the two own disjoint user vars, and TITLE-08's line-1 expression decides between them.
+The session name shall be the interpolated two-line title template (`TITLE_FORMAT`, TITLE-05), distinct from the badge template (`BADGE_FORMAT`, BADGE-01) so the two-line tab label and the single-line badge format independently; iTerm2 re-evaluates it as the `beacon_project` / `beacon_task_nl` / `beacon_title_prefix` user vars change, so beacon sets it on the first render and whenever a profile swap resets the name (RENDER-07), and never per hook, for the NFR-performance reason (§5.1). The plugin is the name's only writer: the shell titles itself with OSC 0 (TITLE-01), which the engaged `beacon` profile refuses (TITLE-03), so nothing races an engaged pane's name. Through 3.1 the shell also set the name at startup, which took an engagement marker to defer to, a `CLAUDECODE` gate, and a first-turn re-assertion to repair the race that remained; all three went with the write.
 
-Because the shell's write is a one-shot at source time that an engaged pane skips, **disengagement is what returns the name**: the plugin sets it back to `\(user.beacon_title)` (HOOK-09) when the session ends or `beacon clear` runs. Nothing else would: the shell does not re-source when Claude exits, so a name left on the managed template reads blank once disengagement has emptied the vars it interpolates. `beacon_title` is republished every precmd and floors on the abbreviated cwd (TITLE-01), so the reclaimed name is never empty.
+**Disengagement returns the pane** (HOOK-09, `beacon clear`): at SessionStart the plugin records the profile the pane opened with (`ITERM_PROFILE`, unless it is `beacon`), and disengagement switches back to it. Switching back is what lets the shell's title show again: while `Allow Title Setting` is off, iTerm2 drops a terminal-set title before any variable a name could read, so a pane left on `beacon` could never show it. A switch keeps the session name (iTerm2's `SetProfile` preserves it), so disengagement also names the pane, with or without a profile recorded: `\(terminalWindowName? == null ? path : terminalWindowName?)`, the title the terminal last set (the shell's, §6.5), else the directory iTerm2 tracks on its own, so it is never empty. It is an expression rather than a fixed name because iTerm2 shows whichever of a set name and a terminal-set title came last, and the name arrives by Apple Event, unordered against the shell's next prompt. The handback precedes blanking the user vars: they are everything `TITLE_FORMAT` interpolates, so a pane stranded on the managed name with them blank renders an empty tab. While `tab.rich` is on, the plugin sets no session name and switches no profile, and TITLE-08's line-1 expression hands the label back.
 
 #### `TITLE-05`
 
@@ -1470,14 +1477,14 @@ While `tab.rich` is on (off by default, CMD-32), the tab label shall be drawn as
 
 | Line | Slot | Text | Style |
 |:---|:---|:---|:---|
-| 1 | `beacon.label` | `\(user.beacon_label? == null ? user.beacon_title? : user.beacon_label?)` | regular size, bold, primary color; keeps its row when empty |
+| 1 | `beacon.label` | `\(user.beacon_label? == null ? terminalWindowName? : user.beacon_label?)` | regular size, bold, primary color; keeps its row when empty |
 | 2 | `beacon.task` | `<font color="\(statusColor)">\(user.beacon_task_line?)</font>` | small, secondary color, lightweight HTML (TITLE-05b); collapses when empty |
 
-While a Claude session is engaged, the plugin shall publish `beacon_label`, the line-1 lead (TITLE-06) followed by the resolved `project`, and `beacon_task_line`, the task (or the note, TITLE-05a) as line 2 renders it (TITLE-05b), together with the badge's `beacon_project` / `beacon_task`, in one `uservar-batch` (CLI-12). Each is republished when its value changes, gated on the resolved snapshot (RENDER-03), and every slot goes out on the first rich render after engagement or after `tab.rich` went on, whatever the snapshot holds. The snapshot keeps line 2's source text, so the diff turns on what resolved rather than on how it renders. The plugin shall set no session name and swap no profile (RENDER-07). On disengagement (HOOK-09) it shall **unset** `beacon_label` (CLI-03) and blank the rest, so line 1 falls back to the shell's `beacon_title` (TITLE-01) and the pane reads where it is again. Line 2 takes the color iTerm2 keeps with Claude Code's program status (RENDER-06c); beacon reads `statusColor` and never writes it. Every variable is read optionally (`?`), so a pane whose shell never sourced beacon, or a session with no status yet, draws an empty line rather than an evaluation error.
+While a Claude session is engaged, the plugin shall publish `beacon_label`, the line-1 lead (TITLE-06) followed by the resolved `project`, and `beacon_task_line`, the task (or the note, TITLE-05a) as line 2 renders it (TITLE-05b), together with the badge's `beacon_project` / `beacon_task`, in one `uservar-batch` (CLI-12). Each is republished when its value changes, gated on the resolved snapshot (RENDER-03), and every slot goes out on the first rich render after engagement or after `tab.rich` went on, whatever the snapshot holds. The snapshot keeps line 2's source text, so the diff turns on what resolved rather than on how it renders. The plugin shall set no session name and swap no profile (RENDER-07). On disengagement (HOOK-09) it shall **unset** `beacon_label` (CLI-03) and blank the rest, so line 1 falls back to the terminal-set title (`terminalWindowName`, the shell's OSC 0 title, TITLE-01) and the pane reads where it is again. Line 2 takes the color iTerm2 keeps with Claude Code's program status (RENDER-06c); beacon reads `statusColor` and never writes it. Every variable is read optionally (`?`), so a pane whose shell never sourced beacon, or a session with no status yet, draws an empty line rather than an evaluation error.
 
-Rich content is a **window** setting: iTerm2 draws a window's lines from the profile the window was created with, whatever profile its sessions later run. So `beacon layout` makes `beacon` iTerm2's default profile while `tab.rich` is on (CLI-18d), the profile pins its parent to the user's previous default by Guid (§6.6), the shell stops switching panes into it (§6.5), and a window opened before the default changed shows no beacon lines until it is replaced.
+Rich content is a **window** setting: iTerm2 draws a window's lines from the profile the window was created with, whatever profile its sessions later run. So `beacon layout` makes `beacon` iTerm2's default profile while `tab.rich` is on (CLI-18d), the profile pins its parent to the user's previous default by Guid (§6.6), and a window opened before the default changed shows no beacon lines until it is replaced.
 
-Rationale: rich lines remove every cost the session-name label carries: a second writer to defer to (TITLE-04), a name to hand back on disengagement, a tab height derived by hand for a second line iTerm2 did not center (CLI-18a), an indent per tab style (TITLE-06a), and an HTML-titles preference. The two writers own disjoint user vars, and the precedence between them lives in the line's own expression rather than in either writer: the shell's last `beacon_title` is still set while Claude holds the pane, since no prompt runs then, and a line that prefers the plugin's var while it exists needs no coordination. Unsetting rather than blanking is what returns line 1 to the shell: a blank label is still a label. The status colors the task line rather than taking a line of its own, as the modern look colored the subtitle (TAB-05). It is opt-in for now because the session-name label is the product of many iterations of tuning against real strips of tabs, and the rich label has yet to match it; the intent is to make it the default in the next minor release.
+Rationale: rich lines remove every cost the session-name label carries: a second writer to defer to (TITLE-04), a name to hand back on disengagement, a tab height derived by hand for a second line iTerm2 did not center (CLI-18a), an indent per tab style (TITLE-06a), and an HTML-titles preference. The two writers own disjoint surfaces, and the precedence between them lives in the line's own expression rather than in either writer: the shell's last title is still set while Claude holds the pane, and a line that prefers the plugin's var while it exists needs no coordination. Unsetting rather than blanking is what returns line 1 to the shell: a blank label is still a label. The status colors the task line rather than taking a line of its own, as the modern look colored the subtitle (TAB-05). It is opt-in for now because the session-name label is the product of many iterations of tuning against real strips of tabs, and the rich label has yet to match it; the intent is to make it the default in the next minor release.
 
 **TITLE-07 (retired).** A planning session blocked on its user led line 1 with a `?` ahead of the mode's glyph. It existed only to carry the attention signal the retired BADGE-09b displaced from the colour channel; with colour answering urgency again, it repeats what the always-painted channel already says. The glyph slot holds one value, and it is the declared mode's (TITLE-06).
 
@@ -1634,7 +1641,7 @@ beacon shall ship a Claude Code hooks module, the **status panel** (`hooks/statu
 - **The order toggle**, while the status lines draw a stack (STATUS-03): an arrow in the first cell of the gap left of the top line of the first tree holding one (`stack_order_line`, an index into `lines`; null with no stack, since a tree of dependencies alone reads the same in either order), `↓` in merge order, the stack growing down from its base, and `↑` drawn top first, hanging from its top (`stack_order`), in the tree's own gray. It names the order in force rather than the one a press would choose, so it reads as how the tree is drawn, as the dashboard's sort switch does (WIP-10), and it sits beside what it changes rather than among the head row's actions. Pressed, it runs `beacon config stack-order toggle` (CMD-32) and reads the panel again at once.
 - **The status lines** under it, as `beacon status-panel` answers them in `lines` (STATUS-01), each starting four cells in from the panel's edge: two of indent, then two that hold the order toggle on a tree's top line and are blank on every other, so every line starts in one column. They hang from the edge rather than from the project's column, so a long project (a deep cwd) leaves the titles their width rather than truncating them. On the slab the review's and mode's labels sit in a gutter under the project, above the status lines (STATUS-04, STATUS-09). They keep the SGR roles they print with (a CR bold, a delivery struck through; `STATUSLINE_*_SGR`) rather than restating them.
 
-It shall draw nothing of any other session, and read none: no `wip`. A session that has written no state yet, as at its start before the first hook lands, shall draw nothing rather than a placeholder. It shall read its rows at the session's start, at each turn's start and end, every 15 seconds, and when the band is uncollapsed, the 15-second read continuing while the band is collapsed, since the footer's mode label (STATUS-09) still shows then. Each read shall name the Claude session asking (`beacon status-panel --session <id>`), and where the state records a different session the answer shall carry the project, the branch, and the buttons alone, with no task, mode, review, or status lines. On a `/clear` the panel shall read again. Rationale: `/clear` ends the conversation but not the pane, Claude Code starts no session for the module there, and the fresh start's hook wipes the pane's state (HOOK-08a) only after the module hears the end; a read in between would carry the ended conversation's task, mode, review, and deliverables into the one that replaced it. What the answer keeps is what the wipe leaves, so the panel has nothing to catch up on once it lands.
+It shall draw nothing of any other session, and read none: no `wip`. A session that has written no state yet, as at its start before the first hook lands, shall draw nothing rather than a placeholder. It shall read its rows at the session's start, at each turn's start and end, every 15 seconds, and when the band is uncollapsed, the 15-second read continuing while the band is collapsed, since the footer's mode label (STATUS-09) still shows then. Each read shall name the Claude session asking (`beacon status-panel --session <id>`), and the directory that session started in (`--root`, which a shell `cd` doesn't move). Where the state records a different session the answer shall carry the project, the branch, and the buttons alone, with no task, mode, review, or status lines, and those only when the recorded anchor is that directory; otherwise it shall carry none of them, since a `claude` started elsewhere in the same pane is no continuation of the ended one and its project would name the wrong place. Such an answer shall be marked `settling`, and the panel shall read again a second later, up to ten times, rather than at the next 15-second read: the new session's first hook lands in moments. On a `/clear` the panel shall read again. Rationale: `/clear` ends the conversation but not the pane, Claude Code starts no session for the module there, and the fresh start's hook wipes the pane's state (HOOK-08a) only after the module hears the end; a read in between would carry the ended conversation's task, mode, review, and deliverables into the one that replaced it. What the answer keeps is what the wipe leaves, so the panel has nothing to catch up on once it lands.
 
 Rationale: in a fullscreen session the band is the one place beacon's lines can sit beside the prompt with links the user can click and buttons they can press, in any terminal, which is why it replaced both the `statusLine` row and the iTerm2 status bar. It answers for this session only: the band's rows come out of the conversation's height, and the sessions view (`wip`, `watch`, `serve`) is where the other sessions belong. The head row resolves only this session's record and skips its route, so the panel never pays for `wip`'s scan of every session. It carries no activity color: the band only ever shows the session in front of the user, whose spinner and prompts already say what it is doing, and a fill that is idle gray most of the time reads as noise. The project page is a button rather than a link on the project's name because it runs the user's own `web` command when one is set (STATUS-08), which a link can't. The panel needs a Claude Code that loads hooks modules (2.1.287 and later).
 
@@ -1755,38 +1762,38 @@ Rationale: on an older iTerm2 the `beacon` profile's rich-content keys are unkno
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│  Inputs (plugin)                Inputs (shell)           │
-│  ├─ Hook events                 ├─ precmd                │
-│  ├─ Slash commands              └─ chpwd                 │
-│  └─ Ambient-rule signals                                 │
+│  Inputs (Claude session)        Inputs (plain shell)     │
+│  ├─ Hook events                 ├─ `beacon` commands     │
+│  ├─ Slash commands              ├─ precmd                │
+│  └─ Ambient-rule signals        └─ preexec               │
 └──────────────────────────────────────────────────────────┘
-                         │
-            ┌────────────┴───────────┐
-            ▼                        ▼
-┌────────────────────────┐  ┌────────────────────────────┐
-│  Plugin state          │  │  (shell — stateless;       │
-│  ├─ override.{...}     │  │   recomputes per prompt)   │
-│  ├─ mode {name,note}   │  └────────────────────────────┘
-│  ├─ activity           │              │
-│  └─ iterm_session_id   │              │
-└────────────────────────┘              │
-            │                           │
-            ▼                           │
-┌────────────────────────┐              │
-│  COR Resolver          │              │
-│  → (value, provenance) │              │
-└────────────────────────┘              │
             │                           │
             ▼                           ▼
 ┌──────────────────────────────────────────────────────────┐
-│  beacon-iterm CLI (the only writer to iTerm2)            │
-│  ├─ uservar     ├─ badge-format ├─ badge-color          │
-│  ├─ tab-color   ├─ set-profile  ├─ clear                │
-│  ├─ focus       └─ set-name                             │
+│  Per-session state (§6.2), keyed by pane or by terminal  │
+│  ├─ override.{...}   ├─ mode {name,note}   ├─ activity   │
 └──────────────────────────────────────────────────────────┘
-                         │
-                         ▼
-                    /dev/tty
+            │                           │
+            ▼                           ▼
+┌────────────────────────┐  ┌────────────────────────────┐
+│  COR Resolver          │  │  shell/beacon.zsh, per     │
+│  → (value, provenance) │  │  prompt: reads its own     │
+└────────────────────────┘  │  session, no subprocess    │
+            │               └────────────────────────────┘
+            ▼                           │
+┌────────────────────────┐              │
+│  beacon-iterm CLI      │              │
+│  (the only writer to   │              │
+│  iTerm2's own controls)│              │
+│  ├─ uservar ├─ set-name│              │
+│  ├─ tab-color, badge-* │              │
+│  ├─ set-profile, clear │              │
+│  └─ focus              │              │
+└────────────────────────┘              │
+            │                           │
+            ▼                           ▼
+     /dev/tty (iTerm2)        /dev/tty (any terminal):
+                              OSC 0 title + prompt segment
 ```
 
 ### 6.2 State storage (plugin only)
@@ -1802,6 +1809,7 @@ state/<session-hash>.pending-attention
 state/<session-hash>.review             # CMD-33 / HOOK-17: {target,skill,at} of the review a caller holds the session blocked on
 state/<session-hash>.latest_turn        # WIP-11: most recent turn {role,text,at} for the sessions view
 state/<session-hash>.iterm_session_id   # FOCUS-02: iTerm2 session GUID (focus handle)
+state/<session-hash>.iterm_profile      # TITLE-04: the profile the pane opened with, disengagement's handback
 state/<session-hash>.tty                # HOOK-15: the pane's terminal device, for the idle sweep's render (WIP-21)
 state/<session-hash>.resolved           # last-rendered snapshot {project,task,mode,activity,planning,color_state,title_prefix,profile}
 state/<session-hash>.resolved.url       # STATUS-02: PROV-07's URL (its location tiers when the answer shipped pre-session), persisted so the row never re-resolves
@@ -1856,49 +1864,22 @@ The plugin's `SessionStart` handler (HOOK-08) anchors the session and persists i
 
 ### 6.5 Shell integration: `shell/beacon.zsh`
 
-Sourceable file the user adds to `.zshrc`. Registers `precmd` and `chpwd` hooks, which emit `OSC 1337 SetUserVar` by raw `printf` to `/dev/tty`: the same sequence CLI-03 writes, encoded by a zsh-native base64 (`_beacon_b64`). The prompt path runs no subprocess of its own: the project root's origin URL is memoized for the life of the shell, and since 3.0 no branch is read at all, the status bar that showed it being retired (§4.4). Publishing a slot through the CLI instead cost a python interpreter start per slot, which put a `cd` at ~570ms.
+Sourceable file the user adds to `.zshrc`. It makes a plain shell a beacon session of its own, so `beacon pause`, `beacon set task`, and the other declarations work the same in a shell as in a Claude session; only the driver differs (the user's commands rather than hooks). The shell's session is keyed on its terminal device (`$TTY`), the one identity every terminal gives a pane: the plugin seeds a process with no Claude session on `os.ttyname` (§6.2), and the snippet hashes the same device once at source, so the state `beacon` writes is the state the prompt reads. A command typed in a plain shell only writes that state, and the shell paints it: the plugin renders a pane only for a Claude session, and every requirement that says it re-renders after a command means that pane. Sourcing the snippet starts the session fresh, removing whatever the bucket holds, as HOOK-08a does for a Claude session: a terminal device is handed to the next terminal once its last shell exits, so the bucket can hold what an earlier shell declared. A nested `zsh` on the same terminal starts it fresh too.
 
-The terminal device, not stdout, is the required destination: zsh fires `chpwd` and `precmd` inside command-substitution subshells, so publishing to stdout splices escape bytes into the value a caller captures from `x=$(cd somedir; …)`. The snippet refuses to load when `/dev/tty` cannot be opened for writing, since a shell with no controlling terminal has no surface to paint.
+`precmd` reads the session's `mode` (a JSON object the plugin writes with non-ASCII unescaped, read by two regex matches) and its `project` / `task` overrides with zsh's own `$(<file)`, which forks nothing, and draws two surfaces with sequences every terminal takes:
 
-This is the one place a beacon surface is painted outside `bin/beacon-iterm`. The CLI remains the sole writer everywhere else, and the shell still calls it for `set-name` (TITLE-04), which needs Apple Events rather than an escape sequence. While `tab.rich` is on (`_BEACON_RICH_TABS` from `shell-init`, CMD-27), the shell shall emit no `SetProfile=beacon` and make no `set-name` call: `beacon` is the default profile (CLI-18d), and rich line 1 reads `beacon_title` directly (TITLE-08).
-
-The tab label, window title, and badge read a fixed user-var name set. The snippet publishes `beacon_title`; the rest are the plugin's:
-
-| User var | Source | Empty when |
+| Surface | Sequence | Carries |
 |:---|:---|:---|
-| `beacon_project` | plugin-only; PROV-01 | not in a recognized project (uses PROV-06 fallback instead) |
-| `beacon_task` | plugin-only; carries `" · <task>"` when the resolved task (PROV-02) is non-empty | no task resolved |
-| `beacon_task_nl` | plugin-only; carries the task on an indented second line (`"\n  <task>"`) for the two-line tab label (TITLE-05) | no task resolved |
-| `beacon_title_prefix` | plugin-only; leads title line 1 with the declared mode's glyph (`MODE_SPECS`, TITLE-06), the mode's only cross-tab surface, and holds the column with a space when there is none | a space when no mode |
-| `beacon_label` | plugin-only, while `tab.rich` is on; rich line 1, the lead (TITLE-06) and the project (TITLE-08) | unset, not blank, when disengaged |
-| `beacon_task_line` | plugin-only, while `tab.rich` is on; rich line 2, the task or note as lightweight HTML (TITLE-08) | no task resolved |
-| `beacon_title` | the shell's; window title (TITLE-01), and rich line 1 while `beacon_label` is unset (TITLE-08): the project name when in a project, else the abbreviated cwd | never; the cwd is the floor |
+| Window title (TITLE-01) | OSC 0, sent at every prompt and before every command, from hooks kept last in their arrays: the title is shared with anything else that writes it (a prompt framework naming the running command, a program such as Claude Code, its exit), so a gate on its having changed would leave another writer's title up | the mode's glyph, the project (an override, else the project the cwd is in, else the abbreviated cwd), and the task override |
+| Mode segment, while a mode is declared | the end of `PS1`, in parentheses, filled with the mode's band in 24-bit color or unfilled for a mode with none: `<prompt> (⏸ paused · idle)` | the mode's glyph and label (STATUS-09's, from `MODE_SPECS` through CMD-27), and its note |
 
-Through 2.x the snippet also published the status bar's project and branch chips and wrote a per-pane `cwd-<pane-guid>.txt` handoff file its action buttons read (§4.4). Both retired with the status bar in 3.0.
+The segment is part of the prompt rather than printed before it, so anything that redraws the prompt (a clear, Ctrl+L, a resize) redraws it too. The shell remembers what it appended and swaps it out each prompt, so a theme that rebuilds `PS1` gets it back on the end rather than stacked. The note is the user's text inside a prompt string, so the shell escapes `%`, and under `promptsubst` also `$`, backquote, and backslash: a note shall print as typed and never run.
 
-Tab-completion install (CMD-09) writes `~/.zsh/completions/_beacon` and inserts `fpath=(~/.zsh/completions $fpath)` ahead of the user's `compinit` call (or appends `fpath` + `compinit` if neither is present).
+`preexec` leaves a `pause` when the next command line runs (STATE-04), removing the mode file with the `zsh/files` builtin, which is all `write_mode` does to leave a mode.
 
-```zsh
-# Pseudocode
-_beacon_publish() {  # name, value, sentinel — emits only when the value moved
-  [[ "$2" == "${(P)3}" ]] && return
-  _beacon_b64 "$2"
-  printf '\e]1337;SetUserVar=%s=%s\a' "$1" "$_beacon_b64_out" > /dev/tty
-  : ${(P)3::=$2}
-}
-_beacon_precmd() {
-  # NOT beacon_project — the plugin is that slot's sole writer (BADGE-02).
-  _beacon_project_name
-  _beacon_publish beacon_title "${_beacon_reply:-${PWD/#$HOME/~}}" _BEACON_LAST_TITLE
-}
-_beacon_chpwd() {
-  _BEACON_LAST_TITLE='__unset__'; _beacon_precmd
-}
-add-zsh-hook precmd _beacon_precmd
-add-zsh-hook chpwd  _beacon_chpwd
-```
+Both write to `/dev/tty`, not stdout, so nothing the snippet emits can land in a caller's captured output. The snippet refuses to load when `/dev/tty` cannot be opened for writing, since a shell with no controlling terminal has no surface to paint. The prompt path runs no subprocess: the project root's origin URL is memoized for the life of the shell, and the state is read by the shell itself. Source time costs one `shasum` for the session key, and python only when the `shell-init` cache (CMD-27) is stale.
 
-Idempotent via a sentinel variable. Empty values are allowed and clear the slot (BADGE-06).
+The snippet names no terminal. Through 3.1 it carried the iTerm2 adapter's half of a plain pane (a switch into the `beacon` profile, the badge format, a `beacon_title` user var, and a backgrounded `set-name` gated on the pane's engagement marker), so a shell outside iTerm2 drew nothing at all. In iTerm2 a plain shell's title now reaches the tab the way any program's does, through the user's own profile; a Claude session in the same pane is still painted by the plugin (§4), which hands the pane back to that profile when it ends (TITLE-04).
 
 ### 6.6 Badge format, color, and the base profile
 
@@ -2008,7 +1989,7 @@ Two, both thin shims onto CLI subcommands, and each is a command only for a reas
 6. **Profile switch wipes session OSC overrides.** `OSC 1337 SetProfile=` clears session-specific OSC overrides for the keys it sets, including `SetBadgeFormat`. The badge format therefore lives in the profile JSON's `Badge Text` key as a backstop so it survives a switch. The plugin switches profiles once, into `beacon` at engagement (RENDER-07); through 2.x it also switched between the base and a mode profile on a mode transition (RENDER-05, retired). After the swap the plugin re-emits the OSC the switch wipes (badge format, `beacon_project` / `beacon_task` user vars, and badge / tab color), so the badge keeps its text and color. This wipe is one of the reasons the color is re-emitted on every render rather than on a transition (RENDER-04): a `SetProfile=` beacon did not issue (a nested `claude` disengaging in the pane, HOOK-12) wipes the same overrides without moving anything a snapshot gate could compare.
 7. **The session name *is* the session's profile `Name`.** iTerm2's AppleScript `set name of session` (the only Apple Events path to the name, and what `beacon-iterm set-name` drives, CLI-15) writes a session-scoped override of that session's copy of the profile `Name` key. There is no separate session-name field. Reading a beacon-engaged pane back shows `profile name` as the raw `TITLE_FORMAT` template while `name` shows it interpolated. The dynamic profile on disk is untouched and `set-profile` still matches `beacon`, so nothing functional breaks, but any iTerm2 diagnostic that quotes the profile name quotes beacon's template instead. The one seen in practice is the short-lived-session warning, *"A session ended very soon after starting. Check that the command in profile `<template>` is correct"*, which is unactionable by construction: the `beacon` profile sets no `Command` key at all (they inherit `Dynamic Profile Parent Name`), so beacon has no command that could be wrong. Dismiss it, or suppress it per profile via the warning's own button; it says nothing about the pane that died. Avoiding the override would mean giving up Apple Events for the iTerm2 Python API over a websocket, which beacon does not use (TITLE-06).
 
-   The override is also why disengagement hands the name back to `\(user.beacon_title)` **before** blanking the badge user vars (TITLE-04, HOOK-09): the vars are everything `TITLE_FORMAT` interpolates, so a pane stranded on the managed template with them blank renders a blank tab label and a blank OS window title, and since the shell's own `set-name` is a startup one-shot that skipped the engaged pane and never re-runs, nothing else would ever reclaim it.
+   The override is also why disengagement hands the pane back **before** blanking the badge user vars (TITLE-04, HOOK-09): the vars are everything `TITLE_FORMAT` interpolates, so a pane stranded on the managed template with them blank renders a blank tab label and a blank OS window title, and nothing else would ever reclaim it.
 
 ---
 
@@ -2045,7 +2026,7 @@ beacon/
 ├── scripts/
 │   └── beacon                      # plugin entry: resolver + handlers
 └── shell/
-    └── beacon.zsh                  # zsh hooks (precmd/chpwd) for the project/branch/cwd uservars
+    └── beacon.zsh                  # zsh hooks (precmd/preexec): a plain shell's title and mode segment
 ```
 
 Through 2.x `iterm/` also held the watermark pipeline (`marks.py`, `watermark.py`, `make-bg.py`, and the `resources/` they generated) behind the mode profiles' backgrounds; it went with them in 3.0 (RENDER-05, THEME-02b, both retired).

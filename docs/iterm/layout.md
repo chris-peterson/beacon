@@ -394,7 +394,7 @@ These shape no surface of their own.
 | `env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE` in `~/.claude/settings.json` | unset for the modern [tab look](#tab-look), `"1"` for legacy, only with iTerm2 | it's the switch for Claude Code's status reports, which iTerm2 3.7.5+ draws on the tab | Yes: `beacon config tab.look` sets or removes it; `install` leaves a value it would have to change |
 | Key Mappings (Profiles → Keys) | nothing: the beacon profile carries no mappings, so it inherits your `Default` profile's | | Yes, in your own profile, as before |
 | Key Bindings (Keys → Key Bindings), app-wide | nothing; `beacon layout` removes the ⌘K binding 3.0.0 added ([key bindings](#key-bindings)) | | Yes, as before |
-| `~/.zshrc` | a `source` line for `shell/beacon.zsh` | plain shell panes get the beacon profile and their window title from it | Yes: remove the line, and plain shell panes lose them |
+| `~/.zshrc` | a `source` line for `shell/beacon.zsh` | a plain shell gets its window title and mode ribbon from it, in iTerm2 or any other terminal | Yes: remove the line, and plain shells lose them |
 
 ## Setup
 

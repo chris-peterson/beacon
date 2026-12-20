@@ -55,6 +55,7 @@ type Mode = {
 } | null
 type Head = {
   project: string | null
+  settling?: boolean
   task: string | null
   branch: string | null
   mode: Mode
@@ -168,6 +169,10 @@ const styleOf = (s: Style) => ({
   color: s.color,
 })
 
+// How soon the panel reads again while the pane's state is still an ended session's (STATUS-06), and how many times.
+const SETTLE_MS = 1_000
+const SETTLE_TRIES = 10
+
 // The whole hook env, so beacon keys on the session its hooks key on (the pane's ITERM_SESSION_ID, or CLAUDE_CODE_SESSION_ID).
 async function beacon($: EngineInterface, args: string[], options: { stdin?: string; timeoutMs?: number } = {}) {
   const env = await $.process.hookEnv()
@@ -180,13 +185,16 @@ async function beacon($: EngineInterface, args: string[], options: { stdin?: str
 
 // STATUS-06: the head row and the status lines under it, from one process. Read while collapsed too: the footer's mode label still shows.
 // It names the session asking: after a `/clear` the pane's state is the ended session's until the fresh start's hook wipes it.
-async function refresh($: EngineInterface): Promise<void> {
+// The root is where the session started, which a shell `cd` doesn't move: an ended session's project is drawn only if it started there too.
+async function refresh($: EngineInterface, settle = SETTLE_TRIES): Promise<void> {
   try {
-    const row = await beacon($, ['status-panel', '--session', await $.session.id()])
+    const row = await beacon($, ['status-panel', '--session', await $.session.id(), '--root', await $.session.root()])
     head = row.exitCode === 0 && row.stdout.trim() !== '' ? (JSON.parse(row.stdout) as Head) : null
     statusLines = (head?.lines ?? []).map(segmentsOf)
     lastError = ''
     $.ui.invalidate('ui.render')
+    // The new session's first hook is still running; its state lands in moments, not at the next poll.
+    if (head?.settling && settle > 0) $.clock.after(SETTLE_MS, () => void refresh($, settle - 1))
   } catch (err) {
     lastError = String(err)
   }

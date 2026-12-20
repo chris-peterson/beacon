@@ -30,7 +30,7 @@
       ],
       "Tab Content Lines": {
         "beacon.label": {
-          "text": "\\(user.beacon_label? == null ? user.beacon_title? : user.beacon_label?)",
+          "text": "\\(user.beacon_label? == null ? terminalWindowName? : user.beacon_label?)",
           "bold": true,
           "secondary": false,
           "collapse": false

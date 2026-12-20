@@ -389,7 +389,7 @@ To fully clean up the shell side, also delete these from `~/.zshrc`:
 
 ```zsh
 fpath=(~/.zsh/completions $fpath)         # only if no other tool relies on it
-source ".../beacon/shell/beacon.zsh"      # beacon: project · branch · status badging
+source ".../beacon/shell/beacon.zsh"      # beacon: a plain shell's title and mode ribbon
 ```
 
 And `rm ~/.zsh/completions/_beacon ~/.local/bin/beacon`.

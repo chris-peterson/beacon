@@ -143,10 +143,13 @@ class RichProfile(unittest.TestCase):
     def test_the_template_ships_them_off(self):
         self.assertFalse(_render_profile_template()["Show Rich Tab Content"])
 
-    def test_line_one_falls_back_to_the_shell_label(self):
+    def test_line_one_falls_back_to_the_terminal_set_title(self):
+        # A plain shell titles itself with OSC 0 in any terminal (§6.5), which
+        # iTerm2 keeps as `terminalWindowName`; a rich profile inherits title
+        # setting from its parent, so the shell's title reaches line 1.
         line = _render_profile_template()["Tab Content Lines"]["beacon.label"]["text"]
         self.assertIn("user.beacon_label? == null", line)
-        self.assertIn("user.beacon_title?", line)
+        self.assertIn("terminalWindowName?", line)
 
     def test_every_line_the_layout_shows_has_its_text(self):
         profile = _render_profile_template()
@@ -195,7 +198,6 @@ class RichLayout(unittest.TestCase):
 
     def test_off_is_the_session_name_layout(self):
         keys = self._keys()
-        self.assertNotIn("Default Bookmark Guid", keys)
         self.assertIn("HTMLTabTitles", keys)
         self.assertIn("DefaultTabBarHeight", keys)
 
@@ -350,13 +352,9 @@ class RichConfig(BeaconTest):
         self._run("tab", "reset")
         self.install_dynamic_profile.assert_called_once_with()
 
-    def test_it_reaches_the_layout_and_the_shell(self):
+    def test_it_reaches_the_layout(self):
         self._run("tab.rich", "on")
         self.assertEqual(self.beacon._layout_args()[-2:], ["--rich-tabs", "on"])
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            self.beacon.cmd_shell_init(None)
-        self.assertIn("_BEACON_RICH_TABS=1", buf.getvalue())
 
     def test_a_malformed_value_reads_as_off(self):
         self.config.parent.mkdir(parents=True)
