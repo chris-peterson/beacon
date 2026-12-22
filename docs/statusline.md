@@ -34,7 +34,9 @@ Two buttons sit at the end of the row, named for what they open:
 | `code .` (or your editor's name) | the session's directory in your editor |
 | `web →` | the repo's project page |
 
-Both buttons wait until beacon knows the session's directory, and `web →` needs an `origin` remote. A failure shows as a short message in Claude Code. To change what they run, see [the buttons](#the-buttons).
+Once the session is [`done`](/whats-new?id=modes-show-in-the-panel), a third button, `clear`, sits in the panel's bottom right corner. It runs `/clear`, so one press readies the pane for the next piece of work. It discards the conversation without asking, which is why it shows in no other mode. A published release moves the session to `done` by itself; `beacon done` does it by hand, and `beacon resume` takes it back.
+
+The first two wait until beacon knows the session's directory, and `web →` needs an `origin` remote. A failure shows as a short message in Claude Code. To change what they run, see [the buttons](#the-buttons).
 
 The panel shows this session only. Every session at once is the [sessions view](/cli?id=the-sessions-view): `beacon wip`, `beacon watch`, and the dashboard. A dashboard card raises that session's iTerm2 window. A session that has no state yet, in the moment after it starts, shows nothing rather than a placeholder.
 
@@ -112,7 +114,7 @@ Each button also takes a `label`, the text it shows on the panel and the tab sta
 
 Set only what you're changing: a missing or blank `cmd` or `label` means the default. A config written for 2.x, with the block under `statusbar.buttons`, still works, and anything set under `buttons` wins over it. A change applies on the next press, with nothing to re-run. The program is resolved on your `PATH` and then, failing that, by asking your login shell, so a git alias or a script both work (Claude Code hands a hooks module no interactive `PATH`, so `/opt/homebrew/bin` and friends are otherwise invisible). If neither can find it, the button says so and names the key to fix rather than quietly opening something else.
 
-Both buttons hand your command the session's directory, the one Claude Code started in, but not the same way:
+Both of these buttons hand your command the session's directory, the one Claude Code started in, but not the same way:
 
 | Button | How the directory arrives |
 |:---|:---|

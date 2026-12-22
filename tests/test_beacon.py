@@ -10423,11 +10423,15 @@ class AnnouncedArtifacts(BeaconTest):
 
     # --- a published release ends the release phase (HOOK-13a) -------------
 
-    def test_a_published_release_leaves_release_mode(self):
+    def test_a_published_release_finishes_the_session(self):
         self.beacon.write_mode("release", "cutting v2.9.2")
         self._observe(self._line("release.created", uri=self.RELEASE, tag="v2.9.2"))
-        self.assertEqual(self.beacon.read_mode(), (self.beacon.DEV_MODE, ""))
+        self.assertEqual(self.beacon.read_mode(), ("done", ""))
         self.assertEqual(self._delivered(), ["v2.9.2"])
+
+    def test_a_published_release_declares_nothing_in_the_dev_cycle(self):
+        self._observe(self._line("release.created", uri=self.RELEASE))
+        self.assertEqual(self.beacon.read_mode(), (self.beacon.DEV_MODE, ""))
 
     def test_a_published_release_leaves_another_mode_alone(self):
         self.beacon.write_mode("retro", "what went sideways")

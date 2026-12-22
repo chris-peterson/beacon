@@ -1445,10 +1445,12 @@ ANNOUNCED_DELIVERING_KEYS = ("cr.merged",)
 # it picked up, so it earns the width a title takes.
 ANNOUNCED_FILING_KEYS = ("issue.created",)
 
-# The announced keys that end the phase a mode declares (HOOK-13a): the exit
-# HOOK-13's skill subscription enters from. A published release is the release
-# flow's last fact, and the deliverable it records keeps the link on the row.
-ANNOUNCED_MODE_EXITS = {"release.created": "release"}
+# The announced keys that end the phase a mode declares, as (the mode held, the
+# mode it moves to) (HOOK-13a): the exit HOOK-13's skill subscription enters
+# from. A published release is the release flow's last fact, and usually the
+# session's, so it lands in `done`, where the panel offers `/clear` (STATUS-10).
+# The deliverable it records keeps the link on the row.
+ANNOUNCED_MODE_EXITS = {"release.created": ("release", "done")}
 
 # tack's session lifecycle: which route this session is working (WIP-02), and
 # what its work closed with. These carry identity, not content — the route slug
@@ -1601,12 +1603,15 @@ def _read_announcements(payload: dict) -> None:
 
 
 def _leave_announced_mode(keys) -> None:
-    """HOOK-13a: leave the mode an announced artifact ends, when the session
-    still holds it. Leaving a mode drops its note with it (RES-07); a mode the
-    session has since moved to is not this phase's to clear."""
+    """HOOK-13a: move on from the mode an announced artifact ends, when the
+    session still holds it. The mode's note is dropped with it (RES-07); a mode
+    the session has since moved to is not this phase's to end."""
     held = read_mode()[0]
-    if any(ANNOUNCED_MODE_EXITS.get(key) == held for key in keys):
-        write_mode(DEV_MODE)
+    for key in keys:
+        ends, successor = ANNOUNCED_MODE_EXITS.get(key, (None, None))
+        if ends == held:
+            write_mode(successor)
+            return
 
 
 def _carries_release(response) -> bool:

@@ -114,7 +114,7 @@ suite:
       cli-freshness: SessionStart — Detects CLI wrapper drift after a plugin update, and auto-pause turned on with no beacon serve running it.
       emit-rules: SessionStart — Emits this plugin's ambient rules into context.
       hooks: 'Hook wiring: SessionStart→beacon CLI, cli-freshness, emit-rules; UserPromptExpansion→beacon CLI; UserPromptSubmit→beacon CLI; Stop→beacon CLI; StopFailure→beacon CLI; SessionEnd→beacon CLI; Notification→beacon CLI; PermissionRequest→beacon CLI; PreToolUse→beacon CLI; PostToolUse→beacon CLI; modules→status-panel.'
-      status-panel: module — Draws this session's project, branch, task, and status lines in the band above the prompt, with buttons for the project page and the editor.
+      status-panel: module — Draws this session's project, branch, task, and status lines in the band above the prompt, with buttons for the project page and the editor, and one to clear a finished session.
     commands:
       install-beacon: Bootstrap or refresh beacon's wrapper, completions, and iTerm2 profiles
       pause: Park this session in beacon pause mode, with an optional note
