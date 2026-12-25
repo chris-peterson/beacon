@@ -5746,7 +5746,8 @@ class SessionSeedFallback(BeaconTest):
             if fd != 1:
                 raise OSError
             return "/dev/ttys007"
-        with mock.patch.object(self.beacon.os, "ttyname", side_effect=ttyname):
+        with mock.patch.object(self.beacon.os, "ttyname", create=True,
+                               side_effect=ttyname):
             self.assertEqual(self.beacon._tty_name(), "/dev/ttys007")
 
     def test_the_status_panel_asks_as_the_claude_session_it_names(self):
