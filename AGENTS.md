@@ -146,12 +146,21 @@ what picks the level.
 
 ### Running your changes
 
+`rig pin` in this checkout is the usual way: with [rig](https://chris-peterson.github.io/rig/#/pins),
+the sessions you launch load the checkout's hooks and rules, and `beacon` on your
+PATH runs the checkout too. `rig unpin` puts both back.
+
+A pin leaves two things on the installed build: the `.zshrc` source line, and a
+`beacon serve` service that is already running. To try a change to
+`shell/beacon.zsh` or to `serve`, or to work without rig, use a trial.
+
 `just trial-on` points every installed entry point at this working copy, and
 `just trial-off` points them back at the installed build. beacon pins two of
 them to a plugin root at install time (the `beacon` on PATH and the `.zshrc`
 source line), and `install` is what rewrites both from its own root, so both
 recipes run it rather than moving surfaces by hand (CMD-08a). Run `exec zsh`
-after either.
+after either. While beacon is pinned, rig takes the `beacon` on PATH back at your
+next launch, and the `.zshrc` line stays where the trial put it.
 
 `beacon --version` tells you which is in force: a trial answers
 `<version>-dev.g<short-sha>`, an installed copy answers the bare version (CMD-30).
