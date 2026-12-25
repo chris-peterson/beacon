@@ -15,6 +15,8 @@ const ORDER_GLYPH: Record<string, string> = { merge: '↓', top: '↑' }
 // The slab's text over a mode's `band` hue, which MODE_SPECS keeps dark so one light foreground reads on every mode; the hint color carries the note, a step below the names and the task.
 const RIBBON_TEXT = '#f8f8f2'
 const RIBBON_HINT = '#bfbfd0'
+// The clear button's text: the ribbon's own, since every other hue already names an action or a state (THEME-03).
+const CLEAR_HUE = RIBBON_TEXT
 // A button's chip with no mode: a step above the terminal's ground, so the label reads as a control at rest.
 const CHIP_GROUND = '#343746'
 
@@ -212,6 +214,15 @@ async function openWith($: EngineInterface, verb: 'open-code' | 'open-url'): Pro
   if (r.exitCode !== 0) $.ui.toast(`beacon: ${(r.stderr || r.stdout).trim()}`, { timeoutMs: 4000 })
 }
 
+// STATUS-10: the same `/clear` as typing it. Mid-turn, Claude Code queues it until the session is idle.
+async function clearSession($: EngineInterface): Promise<void> {
+  try {
+    await $.command.run({ command: 'clear' })
+  } catch (err) {
+    $.ui.toast(`beacon: /clear did not run: ${err instanceof Error ? err.message : String(err)}`, { timeoutMs: 4000 })
+  }
+}
+
 // STATUS-08: the clones below name several pages (`~/src`, one forge a folder), so the press asks which; the dialog takes four, most clones first.
 async function choosePage($: EngineInterface, dir: string, listed: string): Promise<void> {
   const all = listed.split('\n').map(l => l.trim()).filter(l => l !== '')
@@ -390,6 +401,17 @@ export const register: Register = on => {
         <Box flexDirection="row" flexShrink={1}>{lineOf(segs, i)}</Box>
       </Box>
     ))
+    const below = [...hung, ...listed]
+    // Only in `done`, since a press throws the conversation away unasked: in any other mode it could land mid-task.
+    // Docked at the end of the panel's last row, its bottom right, so it takes no row of its own; the line beside it truncates first.
+    if (mode?.name === 'done') {
+      below.push(
+        <Box key="last" flexDirection="row" justifyContent="space-between" gap={2}>
+          <Box flexShrink={1}>{below.pop() ?? []}</Box>
+          <Box flexShrink={0}>{chipOf('clear', 'clear', CLEAR_HUE, () => void clearSession($))}</Box>
+        </Box>,
+      )
+    }
 
     return (
       <Box flexDirection="column" paddingRight={5} marginTop={1}>
@@ -412,8 +434,7 @@ export const register: Register = on => {
             </Box>
             {actions}
           </Box>
-          {hung}
-          {listed}
+          {below}
         </Box>
         {lastError === '' ? [] : [<Text key="err" color="#ff5555" wrap="truncate-end">{lastError}</Text>]}
       </Box>

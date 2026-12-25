@@ -21,6 +21,10 @@ const PAUSED = JSON.stringify({
   mode: { name: 'pause', note: 'waiting for the *VPN*', glyph: '⏸', label: 'paused', band: '#44385f', note_line: `waiting for the ${ESC}[3mVPN${ESC}[23m` },
 })
 
+const inMode = (name: string, glyph: string, label: string, band: string | null) =>
+  JSON.stringify({ ...JSON.parse(HEAD), mode: { name, note: null, glyph, label, band, note_line: null } })
+const DONE = inMode('done', '🏁', 'done', '#121117')
+
 const FOOTER: RenderInput<'SessionMode', 'terminal'> = {
   component: 'SessionMode',
   surface: 'terminal',
@@ -228,6 +232,69 @@ describe('status panel', () => {
     await ui.press({ key: 'code' })
     expect(ran(world.runs, 'open-code', '/src/acme/packages/widget')).toBe(true)
     expect(world.toasts).toEqual([])
+  })
+
+  test('STATUS-10: a finished session offers clear in the panel\'s bottom right corner, and a press runs /clear unasked', async ($, on) => {
+    const world = worldOf(on, { head: DONE })
+    const typed: string[] = []
+    on('command.run', ($, e) => {
+      typed.push(`/${e.command} ${e.args}`.trim())
+      return { text: '' }
+    })
+    await started($)
+    const drawn = await $.ui.render(BAND)
+    const text = textOf(drawn)
+    // The last thing drawn, on the last status line's row, which keeps its indent.
+    expect(text.endsWith('Fix the widget clear ')).toBe(true)
+    expect(indentsOf(drawn)).toEqual([2])
+    // The chip is the done band lifted, and its text the ribbon's.
+    expect(propsOf(drawn, ' clear ')).toMatchObject({ color: '#f8f8f2', backgroundColor: '#3d3c41' })
+    const ui = await $.ui.mount({ ...BAND, plugin: 'beacon' })
+    await ui.press({ key: 'clear' })
+    expect(typed).toEqual(['/clear'])
+    expect(world.toasts).toEqual([])
+  })
+
+  test('STATUS-10: with no status lines, clear shares the mode label\'s row', async ($, on) => {
+    worldOf(on, { head: DONE, statusline: '' })
+    await started($)
+    expect(textOf(await $.ui.render(BAND)).endsWith('🏁 done clear ')).toBe(true)
+  })
+
+  test('STATUS-10: clear needs no directory, so it shows without the other two', async ($, on) => {
+    worldOf(on, { head: JSON.stringify({ ...JSON.parse(DONE), anchor_cwd: null }) })
+    await started($)
+    const ui = await $.ui.mount({ ...BAND, plugin: 'beacon' })
+    expect(await ui.find({ key: 'code' })).toBeUndefined()
+    expect((await ui.find({ key: 'clear' }))?.text).toContain('clear')
+  })
+
+  for (const [name, head] of [
+    ['dev', HEAD],
+    ['pause', PAUSED],
+    ['release', inMode('release', '🚀', 'releasing', '#2a3a63')],
+    ['retro', inMode('retro', '📋', 'retro', null)],
+  ] as const) {
+    test(`STATUS-10: ${name} offers no clear`, async ($, on) => {
+      worldOf(on, { head })
+      await started($)
+      const ui = await $.ui.mount({ ...BAND, plugin: 'beacon' })
+      expect(await ui.find({ key: 'web' })).toBeTruthy()
+      expect(await ui.find({ key: 'clear' })).toBeUndefined()
+    })
+  }
+
+  test('STATUS-10: a /clear Claude Code refuses says so', async ($, on) => {
+    const world = worldOf(on, { head: DONE })
+    on('command.run', () => {
+      throw new Error('refused')
+    })
+    await started($)
+    const ui = await $.ui.mount({ ...BAND, plugin: 'beacon' })
+    await ui.press({ key: 'clear' })
+    for (let i = 0; i < 200; i++) await Promise.resolve()
+    expect(world.toasts.length).toBe(1)
+    expect(world.toasts[0]).toContain('/clear did not run')
   })
 
   test('STATUS-03: with a tree drawn, an arrow left of its top line names the order and a press flips it', async ($, on) => {

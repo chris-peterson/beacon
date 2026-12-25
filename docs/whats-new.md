@@ -20,13 +20,13 @@ A mode you declare (`pause`, `release`, `done`) now turns the whole panel into o
 
 ![A paused session's panel on a muted purple slab: the project, branch, and task with the code and web buttons across the top, then "⏸ paused" under the project beside "waiting on design review before the toggle lands", above what the session delivered and the change request it has open.](images/statusline-paused.png)
 
-**`release`**: a release is underway. The release skill sets it, and it clears once the release is published; the release's link stays on the panel.
+**`release`**: a release is underway. The release skill sets it, and the session moves to `done` once the release is published; the release's link stays on the panel.
 
 ![A releasing session's panel on a navy slab: "🚀 releasing" under the project beside "cutting v3.1.0: waiting on the canary", above a merged change request and the open one for the changelog.](images/statusline-release.png)
 
-**`done`**: the session is finished and ready to hand off. Its slab is the dimmest, so a finished session reads as lights out.
+**`done`**: the session is finished and ready to hand off. Its slab is the dimmest, so a finished session reads as lights out, and a `clear` button in its bottom right corner runs `/clear`.
 
-![A finished session's panel on a near-black slab: "🏁 done" under the project beside "handed off to on-call", above what the session merged and released.](images/statusline-done.png)
+![A finished session's panel on a near-black slab: "🏁 done" under the project beside "handed off to on-call", above what the session merged and released, with a clear button in the bottom right corner.](images/statusline-done.png)
 
 **`retro`**: writing up what happened. A retro runs long, so it has no slab: its note takes the first status line, led by its glyph, and the glyph also leads the top row, as it leads the tab.
 

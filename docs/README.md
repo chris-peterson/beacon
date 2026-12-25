@@ -328,7 +328,7 @@ beacon resume                                # drop the overrides and leave the 
 beacon clear task                            # clear just the task override
 ```
 
-The modes are mostly entered *for* you (a release flow sets `beacon release`, and a retro sets `beacon retro` and then `beacon done`), so you rarely type them yourself.
+The modes are mostly entered *for* you (a release flow sets `beacon release`, then `beacon done` once it publishes, and a retro sets `beacon retro` and then `beacon done`), so you rarely type them yourself.
 
 Every command, with its flags and what each one is for, is on the [CLI reference](/cli), recorded from `beacon --help` itself, so it says what the binary you have installed accepts.
 
