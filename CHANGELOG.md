@@ -54,6 +54,17 @@ Changes in iTerm2:
 
 Run `exec zsh` in open shells to pick up the new integration.
 
+### A finished session offers `clear`
+
+In `done` mode the status panel now shows a `clear` button in its bottom right
+corner. It runs `/clear`, so the pane is ready for the next piece of work in one
+press. It discards the conversation without asking, so it shows in no other
+mode.
+
+A published release now moves the session from `release` to `done`, where it
+used to drop the mode, so the button is there once `/anchor:release` ships. If
+you're carrying on in the same session, `beacon resume` leaves `done`.
+
 ### The status panel names the new session from its first read
 
 Starting `claude` again in a pane, after changing directory, left the status
