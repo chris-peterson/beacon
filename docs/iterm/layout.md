@@ -35,7 +35,7 @@ These surfaces are an iTerm2 render adapter, so they're macOS + iTerm2 only. On 
 .pf-dots i:nth-child(2) { background: #febc2e; }
 .pf-dots i:nth-child(3) { background: #28c840; }
 .pf-wintab { display: inline-flex; flex-direction: column; font: 12px var(--mono); line-height: 1.4; border-radius: 6px; padding: 0.2rem 0.7rem; background: color-mix(in srgb, var(--idle) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--idle) 32%, transparent); }
-.pf-wintab b { font-weight: 700; color: var(--idle); letter-spacing: 0.04em; }
+.pf-wintab b { font-weight: 700; color: #a5a8b5; letter-spacing: 0.04em; }
 .pf-wintab .t { color: var(--identity); padding-left: 0.85em; }
 .pf-spring { flex: 1 1 auto; }
 /* dashed because it is off by default */
@@ -54,20 +54,21 @@ These surfaces are an iTerm2 render adapter, so they're macOS + iTerm2 only. On 
 .pf-chip { border: 1px solid rgba(139,233,253,0.14); border-radius: 10px; background: var(--body); padding: 1rem 0.9rem 0.8rem; text-align: center; }
 .pf-chip .b { font: 700 19px/1.15 var(--mono); line-height: 1.3; color: var(--fg);
   border-radius: 6px; padding: 0.7rem 0.8rem; text-align: left; }
-.pf-chip .b .task { display: block; font-weight: 400; font-size: 0.8em; opacity: 0.82;
+.pf-chip .b .task { display: block; font-weight: 400; font-size: 0.8em;
   padding-left: 0.85em; }
 .pf-chip .b.ready { background: var(--idle); }
 .pf-chip .b.busy { background: var(--working); }
-.pf-chip .b.blocked { background: var(--blocked); }
+/* this red is light enough that white text on it stops at 3.8:1 */
+.pf-chip .b.blocked { background: var(--blocked); color: #111; }
 .pf-chip .cap { margin-top: 0.6rem; font-size: 0.82rem; color: #cdd2e6; }
 .pf-tabcol { display: flex; gap: 1.1rem; align-items: flex-start; flex-wrap: wrap; }
 .pf-tabstrip { display: grid; gap: 5px; width: 15rem; flex: 0 0 auto; }
 .pf-tab { display: flex; align-items: center; font: 600 13px var(--mono); color: var(--fg); background: var(--body); border-radius: 5px; padding: 0.7rem 0.75rem; }
 .pf-tab .pf-lbl { display: flex; flex-direction: column; line-height: 1.35; min-width: 0; }
-.pf-tab .t { font-weight: 400; opacity: 0.82; padding-left: 0.85em; }
+.pf-tab .t { font-weight: 400; padding-left: 0.85em; }
 .pf-tab.ready { background: var(--idle); }
 .pf-tab.busy { background: var(--working); }
-.pf-tab.blocked { background: var(--blocked); }
+.pf-tab.blocked { background: var(--blocked); color: #111; }
 /* this caption sits beside the strip on the page, not inside a dark panel like
    the other .cap variants, so it takes the page's own text color, not theirs */
 .pf-tabcol .cap { flex: 1 1 12rem; font-size: 0.9rem; color: inherit; line-height: 1.5; align-self: center; }

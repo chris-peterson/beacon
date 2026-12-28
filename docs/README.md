@@ -33,8 +33,10 @@ A glance across the windows tells you which session needs you:
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 .sessions {
   --ground: #21222c; --panel: #282a36; --line: rgba(139,233,253,0.14);
-  --fg: #f8f8f2; --muted: #b8bed6; --faint: #9599a8; --sep: #7e8290;
+  --fg: #f8f8f2; --muted: #b8bed6; --faint: #aaaebb; --sep: #7e8290;
   --idle: #8b8fa0; --working: #ffb86c; --blocked: #ff5555; --cyan: #8be9fd; --green: #50fa7b;
+  /* the state hues as text: idle and blocked are too dark to read on their own tints */
+  --idle-text: #a5a8b5; --blocked-text: #ff8080;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   margin: 1.4rem 0 1.75rem;
   padding: 1.35rem 1.3rem 1.4rem;
@@ -76,9 +78,8 @@ A glance across the windows tells you which session needs you:
 .fl-card.busy    { border-left-color: var(--working); }
 .fl-card.busy .fl-dot   { background: var(--working); }
 .fl-card.busy .fl-state { color: var(--working); }
-.fl-card.ready   { opacity: 0.9; }
 .fl-card.ready .fl-dot   { background: var(--idle); }
-.fl-card.ready .fl-state { color: var(--idle); }
+.fl-card.ready .fl-state { color: var(--idle-text); }
 .fl-card.blocked {
   border-left-color: var(--blocked);
   background:
@@ -87,7 +88,7 @@ A glance across the windows tells you which session needs you:
   box-shadow: 0 0 0 1px rgba(255,85,85,0.35), 0 14px 34px -12px rgba(255,85,85,0.4);
 }
 .fl-card.blocked .fl-dot   { background: var(--blocked); animation: fl-pulse 1.8s ease-in-out infinite; }
-.fl-card.blocked .fl-state { color: var(--blocked); }
+.fl-card.blocked .fl-state { color: var(--blocked-text); }
 .fl-card.blocked .fl-branch { color: var(--working); }
 @keyframes fl-pulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(255,85,85,0.55); }
@@ -96,7 +97,7 @@ A glance across the windows tells you which session needs you:
 .fl-here { margin-left: auto; padding: 0.12em 0.46em; border-radius: 5px; font: 700 0.6rem/1.4 var(--mono); letter-spacing: 0.07em; text-transform: uppercase; color: var(--ground); background: var(--working); white-space: nowrap; }
 .fl-cap { margin: 1.05rem 0.2rem 0; font-size: 0.86rem; line-height: 1.55; color: var(--muted); }
 .fl-cap b { color: var(--fg); font-weight: 600; }
-.fl-cap .red { color: var(--blocked); font-weight: 600; }
+.fl-cap .red { color: var(--blocked-text); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) {
   .fl-card { animation: none; }
   .fl-card.blocked .fl-dot { animation: none; }
@@ -241,8 +242,9 @@ The label and mode commands paint the pane's tab. Color reports what Claude is d
 <style>
 .cmdfig {
   --ground: #21222c; --panel: #282a36; --line: rgba(139,233,253,0.14);
-  --fg: #f8f8f2; --muted: #b8bed6; --faint: #9599a8;
+  --fg: #f8f8f2; --muted: #b8bed6; --faint: #aaaebb;
   --idle: #8b8fa0; --working: #ffb86c; --blocked: #ff5555; --paused: #6272a4; --cyan: #8be9fd;
+  --idle-text: #a5a8b5; --blocked-text: #ff8080; --paused-text: #a4adca;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   margin: 1.3rem 0 1.6rem;
   padding: 0.4rem 1.15rem;
@@ -271,9 +273,9 @@ The label and mode commands paint the pane's tab. Color reports what Claude is d
 .cf-out { display: flex; flex-direction: column; gap: 0.22rem; min-width: 0; }
 .cf-tab { display: inline-flex; flex-direction: column; align-self: flex-start; font: 700 1.05rem/1.3 var(--mono); white-space: nowrap; border-radius: 6px; padding: 0.15rem 0.6rem; }
 .cf-tab .t { font-weight: 400; color: var(--muted); font-size: 0.85em; padding-left: 0.85em; }
-.cf-tab.ready { color: var(--idle); background: color-mix(in srgb, var(--idle) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--idle) 32%, transparent); }
-.cf-tab.blocked { color: var(--blocked); background: color-mix(in srgb, var(--blocked) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blocked) 32%, transparent); }
-.cf-tab.paused { color: var(--paused); background: color-mix(in srgb, var(--paused) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--paused) 32%, transparent); }
+.cf-tab.ready { color: var(--idle-text); background: color-mix(in srgb, var(--idle) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--idle) 32%, transparent); }
+.cf-tab.blocked { color: var(--blocked-text); background: color-mix(in srgb, var(--blocked) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blocked) 32%, transparent); }
+.cf-tab.paused { color: var(--paused-text); background: color-mix(in srgb, var(--paused) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--paused) 32%, transparent); }
 .cf-cap { font: 400 0.78rem/1.4 var(--mono); color: var(--muted); }
 </style>
 

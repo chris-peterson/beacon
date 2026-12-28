@@ -16,7 +16,7 @@ Color and glyph never compete, because they never share a surface. A releasing s
 
   <div class="pal-card">
     <div class="pal-pane" style="background: var(--ground)">
-      <span class="tab" style="color: #8b8fa0">checkout-api</span>
+      <span class="tab" style="color: #8b8fa0"><span class="n">checkout-api</span></span>
       <span class="badge" style="color: #ff79c6">rig: web</span>
     </div>
     <div class="pal-meta">
@@ -27,7 +27,7 @@ Color and glyph never compete, because they never share a surface. A releasing s
 
   <div class="pal-card">
     <div class="pal-pane" style="background: var(--ground)">
-      <span class="tab" style="color: #ffb86c">checkout-api</span>
+      <span class="tab" style="color: #ffb86c"><span class="n">checkout-api</span></span>
       <span class="badge" style="color: #8b8fa0">rig: web</span>
     </div>
     <div class="pal-meta">
@@ -52,7 +52,7 @@ Colors are drawn from the [Dracula palette](https://draculatheme.com/contribute)
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap');
 .pal {
   --ground: #21222c; --panel: #282a36; --line: rgba(139,233,253,0.14);
-  --fg: #f8f8f2; --muted: #b8bed6; --faint: #7e8290;
+  --fg: #f8f8f2; --muted: #b8bed6; --faint: #a3a6b3;
   --idle: #8b8fa0; --working: #ffb86c; --blocked: #ff5555;
   --paused: #6272a4; --release: #50fa7b; --retro: #f8f8f2; --done: #5f6072;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
@@ -61,10 +61,13 @@ Colors are drawn from the [Dracula palette](https://draculatheme.com/contribute)
 .pal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.75rem; }
 .pal-chip { border: 1px solid var(--line); border-radius: 11px; background: var(--panel); padding: 1rem 0.95rem 0.85rem; }
 .pal-chip .row { font: 700 20px/1.1 var(--mono); }
-/* tab chips take their tint from the state color each figure sets inline */
+/* tab chips take their tint from the state color each figure sets inline, and
+   the label a lighter step of it, since idle and blocked are too dark to read
+   on their own tints */
 .pal-chip .tab, .pal-pane .tab { display: inline-flex; flex-direction: column; font: 700 18px/1.3 var(--mono); border-radius: 6px; padding: 0.15rem 0.6rem;
   background: color-mix(in srgb, currentColor 18%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 32%, transparent); }
+.pal .tab .n { color: color-mix(in srgb, currentColor 72%, #fff); }
 .pal-chip .tab .t, .pal-pane .tab .t { font-weight: 400; font-size: 0.78em; color: var(--muted); padding-left: 0.85em; }
 .pal-chip .cap { margin-top: 0.55rem; font-size: 0.84rem; color: var(--muted); line-height: 1.4; }
 .pal-chip .hex { font: 0.72rem var(--mono); color: var(--faint); }
@@ -94,19 +97,19 @@ Everyday development. There's no mode ribbon (the pane stays your own profile, a
 
 <div class="pal pal-grid">
   <div class="pal-chip">
-    <div class="tab" style="color: var(--idle)">checkout-api<span class="t">refunds</span></div>
+    <div class="tab" style="color: var(--idle)"><span class="n">checkout-api</span><span class="t">refunds</span></div>
     <div class="cap">idle: at rest, ready for a prompt <span class="hex">#8b8fa0</span></div>
   </div>
   <div class="pal-chip">
-    <div class="tab" style="color: var(--idle)">⏳ checkout-api<span class="t">refunds</span></div>
+    <div class="tab" style="color: var(--idle)"><span class="n">⏳ checkout-api</span><span class="t">refunds</span></div>
     <div class="cap">background: the turn ended, but a background shell or subagent is still running <span class="hex">#8b8fa0</span></div>
   </div>
   <div class="pal-chip">
-    <div class="tab" style="color: var(--working)">checkout-api<span class="t">refunds</span></div>
+    <div class="tab" style="color: var(--working)"><span class="n">checkout-api</span><span class="t">refunds</span></div>
     <div class="cap">working: Claude is processing <span class="hex">#ffb86c</span></div>
   </div>
   <div class="pal-chip">
-    <div class="tab" style="color: var(--blocked)">checkout-api<span class="t">refunds</span></div>
+    <div class="tab" style="color: var(--blocked)"><span class="n">checkout-api</span><span class="t">refunds</span></div>
     <div class="cap">waiting for you: a question, a permission, or a turn stopped on an API error <span class="hex">#ff5555</span></div>
   </div>
 </div>
@@ -148,7 +151,7 @@ A mode is something you (or a skill) declare. Each carries a **glyph on the tab*
 
   <div class="pal-card">
     <div class="pal-pane" style="background: var(--ground)">
-      <span class="tab" style="color: #8b8fa0">⏸ checkout-api</span>
+      <span class="tab" style="color: #8b8fa0"><span class="n">⏸ checkout-api</span></span>
       <div class="ribbon" style="background: #44385f"><span><b>⏸ paused</b> · back after standup</span></div>
     </div>
     <div class="pal-meta">
@@ -160,7 +163,7 @@ A mode is something you (or a skill) declare. Each carries a **glyph on the tab*
 
   <div class="pal-card">
     <div class="pal-pane" style="background: var(--ground)">
-      <span class="tab" style="color: #8b8fa0">🚀 checkout-api</span>
+      <span class="tab" style="color: #8b8fa0"><span class="n">🚀 checkout-api</span></span>
       <div class="ribbon" style="background: #2a3a63"><span><b>🚀 releasing</b> · v3.0.0</span></div>
     </div>
     <div class="pal-meta">
@@ -172,7 +175,7 @@ A mode is something you (or a skill) declare. Each carries a **glyph on the tab*
 
   <div class="pal-card">
     <div class="pal-pane" style="background: var(--ground)">
-      <span class="tab" style="color: #8b8fa0">📋 checkout-api</span>
+      <span class="tab" style="color: #8b8fa0"><span class="n">📋 checkout-api</span></span>
       <span class="footer">retro</span>
     </div>
     <div class="pal-meta">
@@ -184,7 +187,7 @@ A mode is something you (or a skill) declare. Each carries a **glyph on the tab*
 
   <div class="pal-card">
     <div class="pal-pane" style="background: var(--ground)">
-      <span class="tab" style="color: #8b8fa0">🏁 checkout-api</span>
+      <span class="tab" style="color: #8b8fa0"><span class="n">🏁 checkout-api</span></span>
       <div class="ribbon" style="background: #121117"><span><b>🏁 done</b> · handed to review</span></div>
     </div>
     <div class="pal-meta">
@@ -208,7 +211,7 @@ Some states get a glyph on the tab and no ribbon. They're observed rather than d
 
   <div class="pal-card">
     <div class="pal-pane" style="background: var(--ground)">
-      <span class="tab" style="color: var(--blocked)">❓ checkout-api</span>
+      <span class="tab" style="color: var(--blocked)"><span class="n">❓ checkout-api</span></span>
     </div>
     <div class="pal-meta">
       <h4>question</h4>
@@ -219,7 +222,7 @@ Some states get a glyph on the tab and no ribbon. They're observed rather than d
 
   <div class="pal-card">
     <div class="pal-pane" style="background: var(--ground)">
-      <span class="tab" style="color: var(--blocked)">🔒 checkout-api</span>
+      <span class="tab" style="color: var(--blocked)"><span class="n">🔒 checkout-api</span></span>
     </div>
     <div class="pal-meta">
       <h4>permission</h4>
@@ -230,7 +233,7 @@ Some states get a glyph on the tab and no ribbon. They're observed rather than d
 
   <div class="pal-card">
     <div class="pal-pane" style="background: var(--ground)">
-      <span class="tab" style="color: var(--blocked)">👀 checkout-api</span>
+      <span class="tab" style="color: var(--blocked)"><span class="n">👀 checkout-api</span></span>
     </div>
     <div class="pal-meta">
       <h4>review</h4>
@@ -241,7 +244,7 @@ Some states get a glyph on the tab and no ribbon. They're observed rather than d
 
   <div class="pal-card">
     <div class="pal-pane" style="background: var(--ground)">
-      <span class="tab" style="color: var(--idle)">⏳ checkout-api</span>
+      <span class="tab" style="color: var(--idle)"><span class="n">⏳ checkout-api</span></span>
     </div>
     <div class="pal-meta">
       <h4>background</h4>

@@ -83,7 +83,7 @@ A program asks whether the terminal supports it with `ESC ] 7501 ; ? ESC \`, and
   border-bottom: 1px solid var(--grid) !important; padding: 0.35rem 0.75rem 0.35rem 0 !important; text-align: left; }
 .osc-refs th { color: var(--muted) !important; font-weight: 600; }
 .osc-refs td:first-child { color: var(--muted) !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.osc-refs tr, .osc-refs tr:nth-child(2n), .osc-refs thead tr { background: transparent !important; }
+.osc-refs thead, .osc-refs tr, .osc-refs tr:nth-child(2n), .osc-refs thead tr { background: transparent !important; }
 .osc-refs tbody tr:nth-child(2n) td { background: rgba(255,255,255,0.03) !important; }
 .osc-refs tbody tr:hover td { background: rgba(139,233,253,0.06) !important; }
 .osc-refs a { color: var(--link) !important; }
