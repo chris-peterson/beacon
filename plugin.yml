@@ -135,6 +135,7 @@ docs:
 # `/beacon:install-beacon` has run, where the checkout is what CI has.
 cli:
   invoke: python3 scripts/beacon
+  completions: python3 scripts/beacon completions zsh --print
   engine: argparse
   manifest: spec/cli.yml
   lede: |
