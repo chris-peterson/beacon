@@ -1632,7 +1632,10 @@
       .pip-lines > .c.note { color: var(--hint); }
       .pip-lines > .c.line { grid-column: 1 / -1; padding-left: 4ch; }
       .pip-lines > .c.target { color: var(--hint); overflow-wrap: anywhere; white-space: normal; }
-      .pip-lines a { text-decoration: underline dashed; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+      /* A CR's link runs on over its title, so in a line the ref alone takes
+         the underline: under every title it would outweigh the text. */
+      .pip-lines > .c.target a, .pip-lines a > .ref { text-decoration: underline dashed; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+      .pip-lines > .c.line a { text-decoration: none; }
 
       /* The latest turn, revealed by a click on the head: Markdown, so a link is
          its label and not its address. */
@@ -1841,7 +1844,9 @@
       return '<span style="' + css.join(";") + '">' + escapeHtml(r.text) + "</span>";
     }
     function segHtml(seg) {
-      return "href" in seg ? linkHtml(seg.href, seg.runs.map(runHtml).join("")) : runHtml(seg);
+      if (!("href" in seg)) return runHtml(seg);
+      const [ref, ...title] = seg.runs.map(runHtml);
+      return linkHtml(seg.href, '<span class="ref">' + (ref || "") + "</span>" + title.join(""));
     }
 
     // A tile's age, rounded to what a glance needs: the minute under an hour, the

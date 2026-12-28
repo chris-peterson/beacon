@@ -7530,16 +7530,19 @@ def _statusline_item(entry: dict, ref: str, record: dict, sgr: str, cap: int,
     bare) its own title capped at `cap` (none at 0) and the issues it closes,
     each led by its project's label when the row has `labels`."""
     url = entry.get("url", "")
-    out = f"\033[{sgr}m{_osc8(url, ref)}\033[0m"
     if _deliverable_kind(url) != "cr" and not titled:
-        return out
+        return f"\033[{sgr}m{_osc8(url, ref)}\033[0m"
+    # One link over the ref, the mark, and the title: the ref alone is a target
+    # of two or three cells.
+    label = ref
     if record.get("conflicts") is True:
-        out += f" \033[{STATUSLINE_CONFLICT_SGR}m{STATUSLINE_CONFLICT}\033[0m"
+        label += f"\033[0m \033[{STATUSLINE_CONFLICT_SGR}m{STATUSLINE_CONFLICT}"
     title = " ".join(str(record.get("title") or "").split())
     if title and cap:
         if len(title) > cap:
             title = title[:cap - 1].rstrip() + "…"
-        out += f" \033[{STATUSLINE_TITLE_SGR}m{title}\033[0m"
+        label += f"\033[0m \033[{STATUSLINE_TITLE_SGR}m{title}"
+    out = f"\033[{sgr}m{_osc8(url, label)}\033[0m"
     closes = [_osc8(u, _qualify_deliverable(
                   {"ref": _deliverable_suffix(u), "project": _project_id_from_url(u)}, labels))
               for u in record.get("closes") or [] if _deliverable_suffix(u)]

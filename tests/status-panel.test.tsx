@@ -181,7 +181,7 @@ describe('status panel', () => {
   test('STATUS-06: the branch links to its tree, and the web button opens the project page', async ($, on) => {
     const world = worldOf(on)
     await started($)
-    expect(hrefsOf(await $.ui.render(BAND))).toEqual(['https://github.com/acme/acme/tree/fix-widget', 'https://example.com/acme/pull/7'])
+    expect([...new Set(hrefsOf(await $.ui.render(BAND)))]).toEqual(['https://github.com/acme/acme/tree/fix-widget', 'https://example.com/acme/pull/7'])
     const ui = await $.ui.mount({ ...BAND, plugin: 'beacon' })
     await ui.press({ key: 'web' })
     expect(ran(world.runs, 'open-url', '/src/acme/packages/widget')).toBe(true)
@@ -211,7 +211,7 @@ describe('status panel', () => {
     await started($)
     const drawn = await $.ui.render(BAND)
     expect(propsOf(drawn, '!7')).toMatchObject({ bold: true, color: '#f8f8f2' })
-    expect(propsOf(drawn, ' Fix the widget')).toMatchObject({ dimColor: true, color: '#f8f8f2' })
+    expect(propsOf(drawn, 'Fix the widget')).toMatchObject({ dimColor: true, color: '#f8f8f2' })
   })
 
   test('STATUS-06: the band reads no other session', async ($, on) => {
@@ -425,6 +425,18 @@ describe('status panel', () => {
     expect(propsOf(drawn, ' · ')?.wrap).toBeUndefined()
     expect(propsOf(drawn, ' ')?.wrap).toBeUndefined()
     expect(propsOf(drawn, 'Fix the widget')).toMatchObject({ wrap: 'truncate-end' })
+  })
+
+  test('STATUS-03: a title is a link to its CR, and truncates while the ref holds its width', async ($, on) => {
+    const url = 'https://example.com/acme/pull/32'
+    worldOf(on, { statusline: `${ESC}[1;37m${ESC}]8;;${url}\x07!32${ESC}[0m ${ESC}[2;37mdark mode toggle${ESC}]8;;\x07${ESC}[0m\n` })
+    await started($)
+    const drawn = await $.ui.render(BAND)
+    expect(textOf(drawn)).toContain('!32 dark mode toggle')
+    expect(hrefsOf(drawn).filter(h => h === url).length).toBe(3)
+    expect(propsOf(drawn, '!32')).toMatchObject({ bold: true })
+    expect(propsOf(drawn, 'dark mode toggle')).toMatchObject({ wrap: 'truncate-end', dimColor: true })
+    expect(propsOf(drawn, 'dark mode toggle')?.bold).toBeFalsy()
   })
 
   test('a mode with no band keeps its glyph on the head row and draws no ribbon', async ($, on) => {

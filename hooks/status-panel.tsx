@@ -355,18 +355,28 @@ export const register: Register = on => {
       </Box>,
     ]
 
-    const lineOf = (segs: Segment[], i: number) => segs.flatMap((s, j) => {
-      const key = `sl-${i}-${j}`
-      // A ref (`!45`) never shrinks: squeezed, it wraps mid-token onto a second row. The titles beside it truncate instead.
-      if ('href' in s) return [<Box key={key} flexShrink={0}><Link href={s.href}>{s.runs.map((r, k) => <Text key={`${key}-${k}`} {...styleOf(r.style)} backgroundColor={band} wrap="truncate-end">{r.text}</Text>)}</Link></Box>]
-      // Nor does the spacing around one: a ` · ` or a title's leading space squeezed to nothing runs one ref into the next title.
-      const fixed = (k: string, text: string) => <Box key={k} flexShrink={0}><Text {...styleOf(s.style)} backgroundColor={band}>{text}</Text></Box>
-      if (!/[\p{L}\p{N}]/u.test(s.text)) return [fixed(key, s.text)]
-      const [, before = '', body = '', after = ''] = /^(\s*)([\s\S]*?)(\s*)$/.exec(s.text) ?? []
+    // One run of a line, drawn as a link of its own when it sits in one: its words truncate, which a link holding several runs can't do for one of them.
+    const runOf = (key: string, run: Run, href?: string) => {
+      const linked = (text: string) => href ? <Link href={href}>{text}</Link> : text
+      // The spacing never shrinks: a ` · ` or a title's leading space squeezed to nothing runs one ref into the next title.
+      const fixed = (k: string, text: string) => <Box key={k} flexShrink={0}><Text {...styleOf(run.style)} backgroundColor={band}>{linked(text)}</Text></Box>
+      if (!/[\p{L}\p{N}]/u.test(run.text)) return [fixed(key, run.text)]
+      const [, before = '', body = '', after = ''] = /^(\s*)([\s\S]*?)(\s*)$/.exec(run.text) ?? []
       return [
         ...(before ? [fixed(`${key}-b`, before)] : []),
-        <Text key={key} {...styleOf(s.style)} backgroundColor={band} wrap="truncate-end">{body}</Text>,
+        <Text key={key} {...styleOf(run.style)} backgroundColor={band} wrap="truncate-end">{linked(body)}</Text>,
         ...(after ? [fixed(`${key}-a`, after)] : []),
+      ]
+    }
+    const lineOf = (segs: Segment[], i: number) => segs.flatMap((s, j) => {
+      const key = `sl-${i}-${j}`
+      if (!('href' in s)) return runOf(key, s)
+      // The ref (`!45`) leads its link and never shrinks: squeezed, it wraps mid-token onto a second row. The title after it truncates instead.
+      const [ref, ...title] = s.runs
+      if (!ref) return []
+      return [
+        <Box key={key} flexShrink={0}><Link href={s.href}><Text {...styleOf(ref.style)} backgroundColor={band} wrap="truncate-end">{ref.text}</Text></Link></Box>,
+        ...title.flatMap((r, k) => runOf(`${key}-${k}`, r, s.href)),
       ]
     })
     const treeLine = kept.findIndex(k => k.at === head?.stack_order_line)

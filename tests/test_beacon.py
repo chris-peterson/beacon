@@ -7403,6 +7403,14 @@ class StatusLineLinks(BeaconTest):
                          ["!6 Refactor · !5 ⚠ Add a settings page"])
         self.assertIn(f"\033[{self.beacon.STATUSLINE_CONFLICT_SGR}m⚠", self._raw())
 
+    def test_a_titled_items_link_runs_through_its_title(self):
+        self._touch(_mr("site", 5), title="Add a settings page", conflicts=True,
+                    closes=[_gl_issue("site", 12)])
+        links = [(url, re.sub(r"\x1b\[[0-9;]*m", "", label)) for url, label in
+                 re.findall(r"\x1b\]8;;([^\a]+)\a(.*?)\x1b\]8;;\a", self._raw())]
+        self.assertEqual(links, [(_mr("site", 5), "!5 ⚠ Add a settings page"),
+                                 (_gl_issue("site", 12), "#12")])
+
     def test_the_conflict_mark_outlasts_the_title_when_fitted(self):
         self._touch(_mr("site", 5), title="C" * 80, conflicts=True)
         self.assertEqual(self._lines(columns=12), ["!5 ⚠"])

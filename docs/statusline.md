@@ -1,6 +1,6 @@
 # The status panel
 
-beacon draws a panel in the band Claude Code keeps above its prompt: which session this is, what it has shipped, the change requests (CRs) and issues it's working, and what order they merge in. It's the per-session view, and it works in any terminal Claude Code runs in. Every ref is a link, so the CR you need to look at next is one click away.
+beacon draws a panel in the band Claude Code keeps above its prompt: which session this is, what it has shipped, the change requests (CRs) and issues it's working, and what order they merge in. It's the per-session view, and it works in any terminal Claude Code runs in. Every ref is a link, and so is the title beside it, so the CR you need to look at next is one click away.
 
 The panel is a hooks module that loads with the plugin, so there's nothing to install or turn on. It needs Claude Code 2.1.287 or later, the first to load hooks modules. Before 3.0 these lines were Claude Code's footer row (`statusLine`); an install takes back the `statusLine` beacon wrote, and leaves one you set yourself alone.
 

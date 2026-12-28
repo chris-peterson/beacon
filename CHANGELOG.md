@@ -65,6 +65,12 @@ A published release now moves the session from `release` to `done`, where it
 used to drop the mode, so the button is there once `/anchor:release` ships. If
 you're carrying on in the same session, `beacon resume` leaves `done`.
 
+### Click a title to open its CR or issue
+
+In the status panel and the dashboard's tab stack, a CR's link now covers its
+title as well as its ref, so you can click anywhere on `!32 dark mode toggle`
+instead of aiming for `!32`. An issue shown with its title works the same way.
+
 ### The status panel names the new session from its first read
 
 Starting `claude` again in a pane, after changing directory, left the status
