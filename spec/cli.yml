@@ -269,6 +269,21 @@ commands:
   - summary: remove one deliverable from this session's status-line row
     args:
     - name: ref
+- name: link
+  usages:
+  - summary: show, set, or clear links of your own on this session's status panel
+    args:
+    - name: set|clear
+      choices:
+      - set
+      - clear
+      optional: true
+    - name: VALUE
+      optional: true
+      repeatable: true
+    flags:
+    - name: --emoji
+      arg: EMOJI
 - name: refresh-links
   usages:
   - summary: read titles, dependencies, and linked issues for this session's status-line row from the forge
