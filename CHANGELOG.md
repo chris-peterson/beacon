@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Pinning a beacon checkout with rig switches tab completion too
+
+`plugin.yml` now names the command that prints beacon's zsh completion. With rig
+1.3 or later, `rig pin` in a beacon checkout switches what `beacon <TAB>` offers
+along with the `beacon` command, and `rig unpin` switches both back.
+
 ## 3.2.0
 
 ### A plain shell is a beacon session in any terminal

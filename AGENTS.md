@@ -153,6 +153,11 @@ source line), and `install` is what rewrites both from its own root, so both
 recipes run it rather than moving surfaces by hand (CMD-08a). Run `exec zsh`
 after either.
 
+`rig pin` in this checkout (rig 1.3 or later) switches the `beacon` on PATH, its
+tab completion, and the plugin's skills and hooks, reading the first two from
+`plugin.yml`'s `cli:` block. It leaves the `.zshrc` source line and the iTerm2
+profile's buttons alone, so use the trial recipes for a change to either.
+
 `beacon --version` tells you which is in force: a trial answers
 `<version>-dev.g<short-sha>`, an installed copy answers the bare version (CMD-30).
 
