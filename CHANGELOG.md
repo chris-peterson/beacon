@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Put your own links on a session's status panel
+
+`beacon link set today https://tracker.example.com/today` adds a link to the
+panel's top row, ahead of the `code` and `web` buttons, and to that session's
+tile in the dashboard's tab stack. It's led by 🔗, or by an emoji you choose
+with `--emoji 🔖`. Setting the same label again changes where it goes and keeps
+its emoji, `beacon link clear [<label>]` takes one or all of them
+off, and `beacon link` lists them.
+
+Links belong to the session they're set in: no other session shows them, and a
+new session in the pane, or a `/clear`, starts with none. A session holds up to
+four.
+
 ## 3.2.0
 
 ### A plain shell is a beacon session in any terminal

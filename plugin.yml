@@ -181,6 +181,10 @@ cli:
     - name: Deliverables
       about: What the status panel lists for this session.
       commands: [drop, refresh-links]
+    - name: Links
+      about: >-
+        Pages of your own on this session's status panel, beside its buttons.
+      commands: [link]
     - name: Panel actions
       about: >-
         What the status panel's buttons run when pressed. Each is also useful
@@ -241,6 +245,14 @@ cli:
     drop: >-
       Remembers the removal, so re-reading the tack route doesn't put the entry
       back on the row.
+    link: >-
+      `beacon link set today https://tracker.example.com/today` puts a link on
+      this session's panel, led by 🔗 or the emoji `--emoji` names, and setting
+      the same label again changes where it goes and keeps its emoji unless you
+      name another. `beacon link clear today` takes it off, `beacon link clear` takes
+      them all off, and `beacon link` lists them. A session holds up to four, each
+      an http(s) URL under a label of at most 24 characters. They last as long as
+      the session: a new one in the pane, or a `/clear`, starts with none.
     refresh-links: >-
       The hooks start this in the background whenever an open CR or issue on the
       row has no forge record, or one older than ten minutes, so it rarely needs

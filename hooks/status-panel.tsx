@@ -72,6 +72,8 @@ type Head = {
   /** STATUS-08: each button's text, its configured `label` or beacon's default (`code .`, `web →`). */
   code_label: string
   web_label: string
+  /** STATUS-11: the links the session was given with `beacon link`, in the order they were set. */
+  links?: { label: string; url: string; emoji: string }[]
   /** STATUS-04: a held review, drawn as the slab's first row; null with none. */
   review?: { glyph: string; label: string; band: string; target: string; href: string | null } | null
   /** STATUS-01's lines, with their SGR and OSC-8 sequences. */
@@ -349,9 +351,13 @@ export const register: Register = on => {
       button('code', head.code_label, CODE_HUE, 'open-code'),
       ...(head.forge ? [button('web', head.web_label, WEB_HUE, 'open-url')] : []),
     ]
-    const actions = opens.length === 0 ? [] : [
+    // STATUS-11: the session's own links, ahead of the buttons. Links rather than chips, since each is only a page: the terminal can show, copy, and open it.
+    const given = (head?.links ?? []).map((l, i) => (
+      <Box key={`link-${i}`} flexShrink={0}><Link href={l.url}><Text color={WEB_HUE} backgroundColor={band}>{`${l.emoji} ${l.label}`}</Text></Link></Box>
+    ))
+    const actions = given.length + opens.length === 0 ? [] : [
       <Box key="actions" flexDirection="row" gap={2} flexShrink={0}>
-        {opens}
+        {[...given, ...opens]}
       </Box>,
     ]
 

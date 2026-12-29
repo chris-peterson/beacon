@@ -426,6 +426,7 @@ _beacon() {
     'forget:remove per-session state for one session, by its per-pane hash'
     'focus:raise the iTerm2 window holding a session, by its per-pane hash'
     'drop:remove one deliverable from the status-line row'
+    'link:show, set, or clear links of your own on the status panel'
     'refresh-links:read titles, dependencies, and linked issues for the status-line row'
     'export:emit a lossless JSON backup of all per-session state'
     'import:restore per-session state from a beacon export file'
@@ -497,6 +498,14 @@ _beacon() {
       ;;
     drop)
       (( CURRENT == 3 )) && _message 'deliverable ref or URL'
+      ;;
+    link)
+      case "$CURRENT" in
+        3) compadd set clear ;;
+        4) _message 'label' ;;
+        5) [[ "${words[3]}" == set ]] && _message 'URL' ;;
+      esac
+      compadd -- --emoji
       ;;
     refresh-links)
       compadd -- --session
@@ -5941,6 +5950,83 @@ def cmd_drop(args):
     print(f"dropped {target} ({len(kept)} deliverable(s) remaining)")
 
 
+LINKS_MAX = 4
+LINK_LABEL_MAX = 24
+LINK_EMOJI = "🔗"
+# Code points, not glyphs: a joined emoji (👩‍💻, a flag) is several.
+LINK_EMOJI_MAX = 8
+_LINK_URL_RE = re.compile(r"https?://[^\s/]\S*", re.IGNORECASE)
+
+
+def read_session_links() -> list[dict]:
+    """The session's own links (CMD-34): `[{"label": ..., "url": ..., "emoji":
+    ...}]`, in the order they were first set."""
+    links = read_state_json("links", [])
+    if not isinstance(links, list):
+        return []
+    return [e for e in links
+            if isinstance(e, dict) and all(e.get(k) for k in ("label", "url", "emoji"))]
+
+
+def cmd_link(args):
+    """CMD-34: show, set, or clear the links this session's status panel carries
+    beside its buttons (STATUS-11).
+
+    Apart from the deliverables because nothing here is acquired: beacon can't
+    evict, re-title, or strike through a page it knows only by the label it was
+    given. Over a limit it refuses rather than trimming, since the label is also
+    the name `clear` takes and a cut URL opens some other page. The emoji is a
+    field of its own so that name stays one a keyboard can type."""
+    links = read_session_links()
+    if args.emoji is not None and args.action != "set":
+        sys.exit("beacon link: --emoji goes with `link set`")
+    if args.action is None:
+        for e in links:
+            print(f"{e['emoji']} {e['label']}  {e['url']}")
+        return
+
+    if args.action == "clear":
+        if len(args.values) > 1:
+            sys.exit("beacon link clear: takes one label; quote a label with spaces in it")
+        if not args.values:
+            remove_state("links")
+            return
+        label = _display_safe(args.values[0], limit=None)
+        kept = [e for e in links if e["label"] != label]
+        if len(kept) == len(links):
+            sys.exit(f"beacon link clear: no link labeled {label!r} on this session")
+        if kept:
+            write_state("links", json.dumps(kept, ensure_ascii=False))
+        else:
+            remove_state("links")
+        return
+
+    if len(args.values) != 2:
+        sys.exit("beacon link set: takes a label and a URL; quote a label with spaces in it")
+    label, url = _display_safe(args.values[0], limit=None), _safe_uri(args.values[1])
+    if not label:
+        sys.exit("beacon link set: a label is required")
+    if len(label) > LINK_LABEL_MAX:
+        sys.exit(f"beacon link set: a label is at most {LINK_LABEL_MAX} characters, and {label!r} is {len(label)}")
+    if not _LINK_URL_RE.fullmatch(url):
+        sys.exit(f"beacon link set: {url!r} is not an http(s) URL")
+    held = next((e for e in links if e["label"] == label), None)
+    emoji = held["emoji"] if held else LINK_EMOJI
+    if args.emoji is not None:
+        emoji = _display_safe(args.emoji, limit=None)
+        if not emoji or len(emoji) > LINK_EMOJI_MAX or re.search(r"[A-Za-z\s]", emoji) or emoji.isascii():
+            sys.exit(f"beacon link set: --emoji takes one emoji, not {args.emoji!r}")
+    entry = {"label": label, "url": url, "emoji": emoji}
+    if held:
+        links = [entry if e["label"] == label else e for e in links]
+    elif len(links) >= LINKS_MAX:
+        sys.exit(f"beacon link set: a session holds at most {LINKS_MAX} links; "
+                 "take one off with `beacon link clear <label>`")
+    else:
+        links.append(entry)
+    write_state("links", json.dumps(links, ensure_ascii=False))
+
+
 def _project_full_at(cwd: Path) -> str:
     """Abbreviated remote identity, e.g. `gh:owner/repo`. Empty when there's
     no project or no remote.
@@ -7229,6 +7315,7 @@ def _wipe_session_for_fresh_start() -> None:
     remove_state("deliverables.dropped")
     remove_state("deliverables.expanded")
     remove_state("deliverables.links")
+    remove_state("links")
     # What a sibling announced is scoped the same way and keys on the pane the
     # same way: PROV-07 tier 0 is the CR announced *during this session*, and
     # the landed set is what this session shipped.
@@ -7785,7 +7872,7 @@ def _status_panel_head() -> dict:
     anchor = read_state("anchor.cwd")
     head.update(anchor_cwd=anchor, branch=None, branch_sync="", branch_slot=None, branch_url=None,
                 forge=None, code_label=_button_label("code"), code_editor=_code_editor(),
-                web_label=_button_label("web"))
+                web_label=_button_label("web"), links=read_session_links())
     if not anchor or not Path(anchor).is_dir():
         return head
     # Local git only: never a forge, since this beats every 15s.
@@ -7898,7 +7985,7 @@ def _status_panel_payload(asking: str | None = None, root: str | None = None) ->
     recorded = read_state("claude_session_id")
     head = _status_panel_head()
     if asking and recorded and asking != recorded:
-        stale = {"task": None, "mode": None, "review": None, "lines": [],
+        stale = {"task": None, "mode": None, "review": None, "lines": [], "links": [],
                  "stack_order": None, "stack_order_line": None, "settling": True}
         if root is not None and not _same_dir(head.get("anchor_cwd"), root):
             stale.update(project=None, branch=None, branch_sync="", branch_slot=None,
@@ -10133,6 +10220,14 @@ def _build_parser() -> "argparse.ArgumentParser":
     sp = sub.add_parser("drop", help="remove one deliverable from this session's status-line row")
     sp.add_argument("ref", help="the deliverable's ref (#42, !17, otherproj#9) or its URL")
 
+    sp = sub.add_parser("link", help="show, set, or clear links of your own on this session's status panel")
+    sp.add_argument("action", nargs="?", choices=("set", "clear"),
+                    help="what to do (default: list the session's links)")
+    sp.add_argument("values", nargs="*", metavar="VALUE",
+                    help="set: <label> <url>; clear: [<label>], or every link with none")
+    sp.add_argument("--emoji", default=None,
+                    help=f"set: the emoji ahead of the label (default: {LINK_EMOJI}, or the one the link has)")
+
     sp = sub.add_parser("refresh-links",
                         help="read titles, dependencies, and linked issues for this session's "
                              "status-line row from the forge")
@@ -10324,7 +10419,7 @@ def main(argv=None):
         "open-url": cmd_open_url, "open-code": cmd_open_code,
         "json": cmd_json,
         "wip": cmd_wip, "watch": cmd_watch, "serve": cmd_serve, "prune": cmd_prune,
-        "forget": cmd_forget, "focus": cmd_focus, "drop": cmd_drop, "refresh-links": cmd_refresh_links,
+        "forget": cmd_forget, "focus": cmd_focus, "drop": cmd_drop, "link": cmd_link, "refresh-links": cmd_refresh_links,
         "export": cmd_export, "import": cmd_import,
         "data-dir": cmd_data_dir,
         "doctor": cmd_doctor,

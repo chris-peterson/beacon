@@ -187,6 +187,28 @@ describe('status panel', () => {
     expect(ran(world.runs, 'open-url', '/src/acme/packages/widget')).toBe(true)
   })
 
+  test('STATUS-11: the session\'s own links sit ahead of the buttons, on the slab too', async ($, on) => {
+    const links = [{ label: 'today', url: 'https://tracker.example.com/today', emoji: '🔖' }, { label: 'runbook', url: 'https://example.com/runbook', emoji: '🔗' }]
+    const world = worldOf(on, { head: JSON.stringify({ ...JSON.parse(PAUSED), links }) })
+    await started($)
+    const drawn = await $.ui.render(BAND)
+    const text = textOf(drawn)
+    expect(hrefsOf(drawn)).toEqual(expect.arrayContaining(links.map(l => l.url)))
+    expect(text.indexOf('widgets')).toBeLessThan(text.indexOf('🔖 today'))
+    expect(text.indexOf('🔖 today')).toBeLessThan(text.indexOf('🔗 runbook'))
+    expect(text.indexOf('🔗 runbook')).toBeLessThan(text.indexOf('code .'))
+    expect(propsOf(drawn, '🔖 today')).toMatchObject({ color: '#8be9fd', backgroundColor: '#44385f' })
+    expect(world.toasts).toEqual([])
+  })
+
+  test('STATUS-11: a link needs no directory, so it shows without the buttons', async ($, on) => {
+    worldOf(on, { head: JSON.stringify({ ...JSON.parse(HEAD), anchor_cwd: null, links: [{ label: 'today', url: 'https://tracker.example.com/today', emoji: '🔗' }] }) })
+    await started($)
+    const drawn = await $.ui.render(BAND)
+    expect(hrefsOf(drawn)).toContain('https://tracker.example.com/today')
+    expect(textOf(drawn)).not.toContain('code .')
+  })
+
   test('STATUS-08: a directory naming several pages asks which, and opens the one chosen', async ($, on) => {
     const pages = 'https://github.com\nhttps://gitlab.com\n'
     const world = worldOf(on, {

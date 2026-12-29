@@ -1590,6 +1590,10 @@
          its action's hue, inverting whole under the pointer as the band's do.
          Docked at the tile's top right, at the end of the head row. */
       .pip-actions { flex: none; display: flex; gap: 0 1ch; margin-left: auto; }
+      /* The session's own links (STATUS-11), ahead of the buttons as in the band. */
+      .pip-given { display: flex; gap: 0 1ch; white-space: nowrap; }
+      .pip-given:empty { display: none; }
+      .pip-given a { color: var(--web); text-decoration: underline dashed; text-underline-offset: 3px; text-decoration-thickness: 1px; }
       .pip-btn {
         --hue: var(--fg);
         cursor: pointer; border: 0; padding: 0 1ch; border-radius: 2px;
@@ -1874,6 +1878,7 @@
             '<button type="button" class="pip-btn go" data-tip="Raise its terminal window" hidden>go</button>' +
             '<span class="pip-age"></span>' +
             '<span class="pip-actions">' +
+              '<span class="pip-given"></span>' +
               '<button type="button" class="pip-btn code" hidden></button>' +
               '<button type="button" class="pip-btn web" data-tip="Open the project page" hidden>web →</button>' +
             "</span></div>" +
@@ -2013,6 +2018,8 @@
       if (note) head.splice(1, 0, '<span class="note">' + note + "</span>");
       setHtml(row.querySelector(".pip-proj"), (glyph ? "<span>" + escapeHtml(glyph) + "</span>" : "") + head.join(""));
 
+      setHtml(row.querySelector(".pip-given"), ((panel && panel.links) || [])
+        .map((l) => linkHtml(l.url, escapeHtml(l.emoji + " " + l.label))).join(""));
       const web = row.querySelector(".pip-btn.web"), code = row.querySelector(".pip-btn.code");
       const canOpen = !!(panel && panel.anchor_cwd);
       web.hidden = !(canOpen && panel.forge);

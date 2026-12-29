@@ -4376,6 +4376,91 @@ class DropDeliverable(BeaconTest):
         self.assertEqual(self._refs(), ["#9"])
 
 
+class ASessionCarriesItsOwnLinks(BeaconTest):
+    """CMD-34 / STATUS-11: links the user puts on this session's panel."""
+
+    TODAY = "https://tracker.example.com/today"
+
+    def _link(self, *argv):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["beacon", "link", *argv]), \
+             contextlib.redirect_stdout(out):
+            self.beacon.main()
+        return out.getvalue()
+
+    def _refused(self, *argv):
+        before = self.beacon.read_state("links")
+        with self.assertRaises(SystemExit) as caught:
+            self._link(*argv)
+        self.assertEqual(self.beacon.read_state("links"), before)
+        return str(caught.exception.code)
+
+    def test_a_link_set_reaches_the_panel_whole(self):
+        url = self.TODAY + "?q=" + "x" * 200
+        self._link("set", "today", url)
+        self.assertEqual(self.beacon._status_panel_payload()["links"],
+                         [{"label": "today", "url": url, "emoji": "🔗"}])
+
+    def test_the_emoji_is_apart_from_the_label_and_outlives_a_new_url(self):
+        self._link("set", "today", self.TODAY, "--emoji", "🔖")
+        self._link("set", "today", self.TODAY + "/2")
+        self.assertEqual(self.beacon.read_session_links(),
+                         [{"label": "today", "url": self.TODAY + "/2", "emoji": "🔖"}])
+        self._link("set", "today", self.TODAY, "--emoji", "👩‍💻")
+        self.assertEqual(self.beacon.read_session_links()[0]["emoji"], "👩‍💻")
+        for bad in ("today", "", "7", "🔖" * 9):
+            self.assertIn("takes one emoji", self._refused("set", "today", self.TODAY, "--emoji", bad))
+        self.assertIn("goes with `link set`", self._refused("clear", "today", "--emoji", "🔖"))
+        self._link("clear", "today")
+        self.assertEqual(self.beacon.read_session_links(), [])
+
+    def test_with_none_set_the_panel_gets_an_empty_list(self):
+        self.assertEqual(self.beacon._status_panel_payload()["links"], [])
+
+    def test_the_same_label_moves_the_link_and_keeps_its_place(self):
+        self._link("set", "today", self.TODAY)
+        self._link("set", "runbook", "https://example.com/runbook")
+        self._link("set", "today", self.TODAY + "/2")
+        self.assertEqual(self._link().splitlines(),
+                         [f"🔗 today  {self.TODAY}/2", "🔗 runbook  https://example.com/runbook"])
+
+    def test_clear_takes_one_or_all(self):
+        for label in ("a", "b", "c"):
+            self._link("set", label, self.TODAY)
+        self._link("clear", "b")
+        self.assertEqual([e["label"] for e in self.beacon.read_session_links()], ["a", "c"])
+        self.assertIn("no link labeled 'b'", self._refused("clear", "b"))
+        self._link("clear")
+        self.assertEqual(self.beacon.read_session_links(), [])
+
+    def test_what_the_panel_cannot_carry_is_refused(self):
+        for i in range(self.beacon.LINKS_MAX):
+            self._link("set", str(i), self.TODAY)
+        self.assertIn("at most 4", self._refused("set", "fifth", self.TODAY))
+        self._link("clear", "0")
+        self.assertIn("at most 24", self._refused("set", "x" * 25, self.TODAY))
+        self.assertIn("label is required", self._refused("set", " ", self.TODAY))
+        self.assertIn("a label and a URL", self._refused("set", "daily", "tracker", self.TODAY))
+        for url in ("javascript:alert(1)", "tracker.example.com", "https://", "https://a b"):
+            self.assertIn("not an http(s) URL", self._refused("set", "bad", url))
+
+    def test_control_characters_never_reach_the_link(self):
+        self._link("set", "to\x1bday", self.TODAY + "\x07")
+        self.assertEqual(self.beacon.read_session_links(), [{"label": "today", "url": self.TODAY, "emoji": "🔗"}])
+
+    def test_another_session_shows_none_of_them(self):
+        self._link("set", "today", self.TODAY)
+        with mock.patch.dict(os.environ, {"ITERM_SESSION_ID": "another-pane"}):
+            self.assertEqual(self.beacon._status_panel_payload()["links"], [])
+
+    def test_a_fresh_start_clears_them_and_the_panel_drops_them_before_it_lands(self):
+        self.beacon.write_state("claude_session_id", "sess-old")
+        self._link("set", "today", self.TODAY)
+        self.assertEqual(self.beacon._status_panel_payload(asking="sess-new")["links"], [])
+        self.beacon._wipe_session_for_fresh_start()
+        self.assertEqual(self.beacon.read_session_links(), [])
+
+
 class DropAnnouncedCR(BeaconTest):
     """CMD-24 (#53): one announcement lands in `announced.cr`, `resolved.url` /
     `resolved.url_label`, and the row. Dropping only the row entry left the

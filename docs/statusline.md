@@ -36,6 +36,8 @@ Two buttons sit at the end of the row, named for what they open:
 
 Once the session is [`done`](/whats-new?id=modes-show-in-the-panel), a third button, `clear`, sits in the panel's bottom right corner. It runs `/clear`, so one press readies the pane for the next piece of work. It discards the conversation without asking, which is why it shows in no other mode. A published release moves the session to `done` by itself; `beacon done` does it by hand, and `beacon resume` takes it back.
 
+The buttons can sit beside [links of your own](#your-own-links), set for this session alone.
+
 The first two wait until beacon knows the session's directory, and `web →` needs an `origin` remote. A failure shows as a short message in Claude Code. To change what they run, see [the buttons](#the-buttons).
 
 The panel shows this session only. Every session at once is the [sessions view](/cli?id=the-sessions-view): `beacon wip`, `beacon watch`, and the dashboard. A dashboard card raises that session's iTerm2 window. A session that has no state yet, in the moment after it starts, shows nothing rather than a placeholder.
@@ -92,6 +94,19 @@ If something on the row isn't yours to track, take it off; it stays off for the 
 beacon drop '#22'
 beacon drop 'checkout-api!88'
 ```
+
+## Your own links
+
+Put any page on this session's panel, ahead of the buttons:
+
+```bash
+beacon link set today https://tracker.example.com/today
+beacon link set today https://tracker.example.com/today --emoji 🔖
+```
+
+A link is led by 🔗 unless `--emoji` names another. The emoji isn't part of the label, so the label stays easy to type. Set the same label again to change where it goes; it keeps its emoji unless you name a new one. `beacon link clear today` takes it off, `beacon link clear` takes them all off, and `beacon link` lists them. In Claude Code, lead the command with `!` to run it for that session; the panel picks it up within 15 seconds, or at the end of the turn.
+
+A link belongs to the session it was set in. No other session shows it, and a new session in the pane, or a `/clear`, starts with none. A session holds up to four, each an `http` or `https` URL under a label of at most 24 characters.
 
 ## The buttons
 
