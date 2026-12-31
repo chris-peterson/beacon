@@ -41,7 +41,7 @@ PLUGIN_ROOT = Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolv
 def _plugin_version() -> str:
     """Read the plugin's version from .claude-plugin/plugin.json. Single source
     of truth — never hardcode a version constant in code."""
-    return json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
+    return json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
 
 
 def _is_dev_install() -> bool:
@@ -1285,7 +1285,7 @@ def _state_path(field: str) -> Path:
 
 def read_state(field: str) -> str | None:
     try:
-        v = _state_path(field).read_text().strip()
+        v = _state_path(field).read_text(encoding="utf-8").strip()
         return v or None
     except FileNotFoundError:
         return None
@@ -2133,7 +2133,7 @@ def _clone_origin(repo: Path) -> str:
     dot_git = repo / ".git"
     if dot_git.is_dir():
         try:
-            lines = (dot_git / "config").read_text(errors="replace").splitlines()
+            lines = (dot_git / "config").read_text(errors="replace", encoding="utf-8").splitlines()
         except OSError:
             return ""
         in_origin = False
@@ -3015,7 +3015,7 @@ def _all_session_hashes() -> list[str]:
 
 def _read_state_for(sh: str, field: str) -> str | None:
     try:
-        v = (STATE_DIR / f"{sh}.{field}").read_text().strip()
+        v = (STATE_DIR / f"{sh}.{field}").read_text(encoding="utf-8").strip()
         return v or None
     except (FileNotFoundError, OSError):
         return None
@@ -4200,7 +4200,7 @@ def _load_config() -> dict:
     malformed one degrades to defaults rather than taking the daemon down."""
     path = _config_file()
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError, OSError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -4749,7 +4749,7 @@ def _service_install(port: int, indent: str = "") -> bool:
         plist = _launchd_plist_path()
         plist.parent.mkdir(parents=True, exist_ok=True)
         plist.write_text(_render_launchd_plist(
-            wrapper, port, LOGS_DIR / "serve.out.log", LOGS_DIR / "serve.err.log"))
+            wrapper, port, LOGS_DIR / "serve.out.log", LOGS_DIR / "serve.err.log"), encoding="utf-8")
         domain = f"gui/{os.getuid()}"
         _launchctl("bootout", domain, str(plist))  # clear any prior load
         r = _launchctl("bootstrap", domain, str(plist))
@@ -4778,7 +4778,7 @@ def _service_install(port: int, indent: str = "") -> bool:
     if sup == "systemd":
         unit = _systemd_unit_path()
         unit.parent.mkdir(parents=True, exist_ok=True)
-        unit.write_text(_render_systemd_unit(wrapper, port))
+        unit.write_text(_render_systemd_unit(wrapper, port), encoding="utf-8")
         _systemctl("daemon-reload")
         r = _systemctl("enable", "--now", "beacon-serve")
         if r.returncode == 0:
@@ -6336,7 +6336,7 @@ def _iterm_profile_names() -> set:
 def _beacon_profile_guid() -> str | None:
     """The Guid the beacon profile template declares, or None if it can't be read."""
     try:
-        template = json.loads((PLUGIN_ROOT / "iterm" / "profile.json.template").read_text())
+        template = json.loads((PLUGIN_ROOT / "iterm" / "profile.json.template").read_text(encoding="utf-8"))
         return template["Profiles"][0]["Guid"]
     except (OSError, ValueError, KeyError, IndexError, TypeError):
         return None
@@ -6353,7 +6353,7 @@ def _profile_parent_guid(own: str, written: Path, default) -> str | None:
     if isinstance(default, str) and default and default != own:
         return default
     try:
-        current = json.loads(written.read_text())["Profiles"][0]
+        current = json.loads(written.read_text(encoding="utf-8"))["Profiles"][0]
     except (OSError, ValueError, KeyError, IndexError, TypeError):
         return None
     parent = current.get("Dynamic Profile Parent GUID") if isinstance(current, dict) else None
@@ -6422,7 +6422,7 @@ def install_dynamic_profile() -> tuple[bool, str]:
         if parent:
             base_profile["Dynamic Profile Parent GUID"] = parent
     try:
-        target.write_text(json.dumps({"Profiles": [base_profile]}, indent=2))
+        target.write_text(json.dumps({"Profiles": [base_profile]}, indent=2), encoding="utf-8")
     except OSError as e:
         return False, f"failed to write {target}: {e}"
 
@@ -6449,7 +6449,7 @@ def install_dynamic_profile() -> tuple[bool, str]:
     removed = []
     for stale in stale_files:
         try:
-            profiles = json.loads(stale.read_text()).get("Profiles") or []
+            profiles = json.loads(stale.read_text(encoding="utf-8")).get("Profiles") or []
             names = [str(p.get("Name") or "") for p in profiles if isinstance(p, dict)]
         except (OSError, ValueError, AttributeError, TypeError):
             continue
@@ -8050,7 +8050,7 @@ def _install_completions(print_only: bool = False) -> None:
     target_dir = Path.home() / ".zsh" / "completions"
     target = target_dir / "_beacon"
     target_dir.mkdir(parents=True, exist_ok=True)
-    target.write_text(ZSH_COMPLETION)
+    target.write_text(ZSH_COMPLETION, encoding="utf-8")
     print(f"  ✓ wrote {target}")
 
     zshrc = Path.home() / ".zshrc"
@@ -8062,7 +8062,7 @@ def _install_completions(print_only: bool = False) -> None:
         print("      autoload -Uz compinit && compinit")
         return
 
-    content = zshrc.read_text()
+    content = zshrc.read_text(encoding="utf-8")
 
     # Only consider uncommented lines — a stale `# fpath=…` shouldn't pass.
     if _has_active(content, ".zsh/completions"):
@@ -8079,10 +8079,10 @@ def _install_completions(print_only: bool = False) -> None:
                 out_lines.append(f"{indent}{fpath_line}\n")
                 inserted = True
             out_lines.append(line)
-        zshrc.write_text("".join(out_lines))
+        zshrc.write_text("".join(out_lines), encoding="utf-8")
         print(f"  ✓ inserted fpath line before compinit in {zshrc}")
     else:
-        with zshrc.open("a") as f:
+        with zshrc.open("a", encoding="utf-8") as f:
             if not content.endswith("\n"):
                 f.write("\n")
             f.write(f"{fpath_line}\nautoload -Uz compinit && compinit\n")
@@ -8109,7 +8109,7 @@ def _install_shell_source() -> None:
         print(f"      {source_line}")
         return
 
-    content = zshrc.read_text()
+    content = zshrc.read_text(encoding="utf-8")
     lines = content.splitlines(keepends=True)
     existing_idx = next(
         (i for i, line in enumerate(lines)
@@ -8123,13 +8123,13 @@ def _install_shell_source() -> None:
             return
         old = lines[existing_idx].rstrip("\n")
         lines[existing_idx] = source_line + "\n"
-        zshrc.write_text("".join(lines))
+        zshrc.write_text("".join(lines), encoding="utf-8")
         print(f"  ✓ updated source line in {zshrc} (path changed)")
         print(f"      old: {old}")
         print(f"      new: {source_line}")
         return
 
-    with zshrc.open("a") as f:
+    with zshrc.open("a", encoding="utf-8") as f:
         if not content.endswith("\n"):
             f.write("\n")
         f.write(f"\n{source_line}\n")
@@ -8406,10 +8406,10 @@ def _install_cli_wrapper(target_dir: Path | None = None) -> Path:
 
     wrapper = f'#!/usr/bin/env bash\nexec python3 "{source}" "$@"\n'
 
-    if target.exists() and target.read_text() == wrapper:
+    if target.exists() and target.read_text(encoding="utf-8") == wrapper:
         print(f"  ✓ already installed: {target} -> {source}")
     else:
-        target.write_text(wrapper)
+        target.write_text(wrapper, encoding="utf-8")
         target.chmod(0o755)
         print(f"  ✓ wrote {target} -> {source}")
 
@@ -8544,7 +8544,7 @@ def _config_for_edit() -> dict:
     rewriting it would drop whatever the user had in it."""
     path = _config_file()
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
     except ValueError as e:
@@ -8559,7 +8559,7 @@ def _save_config(data: dict) -> None:
     path = _config_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -9412,7 +9412,7 @@ def _read_claude_settings(settings: Path) -> tuple[dict, str | None]:
     if not settings.exists():
         return {}, None
     try:
-        data = json.loads(settings.read_text())
+        data = json.loads(settings.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc:
         return {}, f"{settings} is unreadable ({exc}) — leaving it alone"
     if not isinstance(data, dict):
@@ -9436,7 +9436,7 @@ def _retire_statusline(settings: Path | None = None) -> None:
         return
     data, _ = _read_claude_settings(settings)
     del data["statusLine"]
-    settings.write_text(json.dumps(data, indent=2) + "\n")
+    settings.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     print(f"  ✓ removed beacon's statusLine from {settings}; the status panel draws its lines")
 
 
@@ -9510,7 +9510,7 @@ def _sync_claude_status(look: str, settings: Path | None = None,
         if not env:
             data.pop("env")
     settings.parent.mkdir(parents=True, exist_ok=True)
-    settings.write_text(json.dumps(data, indent=2) + "\n")
+    settings.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     state = "off" if look == "legacy" else "on"
     print(f"  ✓ turned Claude's status reports {state} in {settings}")
 

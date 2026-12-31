@@ -7,6 +7,7 @@ calls would have fired.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import gzip
 import importlib.machinery
@@ -4459,6 +4460,121 @@ class ASessionCarriesItsOwnLinks(BeaconTest):
         self.assertEqual(self.beacon._status_panel_payload(asking="sess-new")["links"], [])
         self.beacon._wipe_session_for_fresh_start()
         self.assertEqual(self.beacon.read_session_links(), [])
+
+
+class TextFilesNameTheirEncoding(unittest.TestCase):
+    """beacon writes its state as UTF-8, and a read that names no encoding takes
+    the machine's: cp1252 on Windows before Python 3.15, where a `🔗` came back
+    garbled or raised. macOS and Linux default to UTF-8, so no other test sees
+    a missing one there."""
+
+    def _unnamed(self, source):
+        found = []
+        for call in ast.walk(ast.parse(source)):
+            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)):
+                continue
+            name = call.func.attr
+            if name not in ("read_text", "write_text", "open") or any(k.arg == "encoding" for k in call.keywords):
+                continue
+            if name == "open":
+                # `os.open` answers a descriptor and has no encoding to name.
+                if isinstance(call.func.value, ast.Name) and call.func.value.id == "os":
+                    continue
+                mode = call.args[0].value if call.args and isinstance(call.args[0], ast.Constant) else "r"
+                if "b" in str(mode):
+                    continue
+            found.append(call.lineno)
+        return found
+
+    def test_every_text_read_and_write_does(self):
+        source = (REPO_ROOT / "scripts" / "beacon").read_text(encoding="utf-8")
+        self.assertEqual(self._unnamed(source), [], "scripts/beacon lines with no encoding=")
+
+    def test_the_check_tells_text_from_bytes(self):
+        self.assertEqual(self._unnamed('p.read_text()\np.write_text(v)\np.open("a")\np.open()'), [1, 2, 3, 4])
+        self.assertEqual(self._unnamed('p.read_text(encoding="utf-8")\np.open("rb")\nos.open(p, 0)'), [])
+
+
+class SavedTextSurvivesAnotherDefaultEncoding(BeaconTest):
+    """What beacon saves reads back whole where the machine's default encoding
+    isn't UTF-8. Each test runs beacon in a child process, since python settles
+    that default once, at startup: ASCII under the C locale on macOS and Linux,
+    the system's code page on Windows."""
+
+    NOTE = "café — waiting on review 🔖"
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.data_dir / "home"
+        self.home.mkdir()
+
+    def _child(self, body: str):
+        """Run `body` with `beacon` loaded, and return what it left in `answer`."""
+        script = "\n".join([
+            "import importlib.machinery, importlib.util, json, locale, pathlib",
+            f"loader = importlib.machinery.SourceFileLoader('beacon', {str(BEACON_PATH)!a})",
+            "beacon = importlib.util.module_from_spec(importlib.util.spec_from_loader('beacon', loader))",
+            "loader.exec_module(beacon)",
+            body,
+            "print(json.dumps(answer))",
+        ])
+        env = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0",
+               "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1",
+               "HOME": str(self.home), "USERPROFILE": str(self.home)}
+        r = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True,
+                           encoding="utf-8", timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout.splitlines()[-1])
+
+    def test_the_child_really_defaults_to_something_else(self):
+        default = self._child("answer = locale.getpreferredencoding(False)")
+        self.assertNotIn(default.lower().replace("-", ""), ("utf8", "cp65001"))
+
+    def test_a_modes_note(self):
+        self.assertEqual(self._child(
+            f"beacon.write_mode('pause', {self.NOTE!a})\n"
+            "answer = beacon.read_state_json('mode', {})['note']"), self.NOTE)
+
+    def test_a_task(self):
+        self.assertEqual(self._child(
+            f"beacon.write_state('override.task', {self.NOTE!a})\n"
+            "answer = beacon.read_state('override.task')"), self.NOTE)
+
+    def test_another_sessions_state(self):
+        """The read behind `wip` and the dashboard, which cross sessions."""
+        self.beacon.STATE_DIR.mkdir(parents=True, exist_ok=True)
+        (self.beacon.STATE_DIR / "abcdef01.override.task").write_text(self.NOTE, encoding="utf-8")
+        self.assertEqual(self._child("answer = beacon._read_state_for('abcdef01', 'override.task')"), self.NOTE)
+
+    def test_an_edit_keeps_the_rest_of_the_user_config(self):
+        path = self.beacon._config_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        mine = {"buttons": {"web": {"label": self.NOTE}}}
+        path.write_text(json.dumps(mine, ensure_ascii=False), encoding="utf-8")
+        self._child("data = beacon._config_for_edit()\n"
+                    "data['badge'] = True\n"
+                    "beacon._save_config(data)\n"
+                    "answer = None")
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {**mine, "badge": True})
+
+    def test_an_edit_keeps_the_rest_of_claude_codes_settings(self):
+        settings = self.home / "settings.json"
+        settings.write_text(json.dumps({"statusLine": {"command": "beacon statusline"}, "greeting": self.NOTE},
+                                       ensure_ascii=False), encoding="utf-8")
+        self._child(f"beacon._retire_statusline(pathlib.Path({str(settings)!a}))\nanswer = None")
+        self.assertEqual(json.loads(settings.read_text(encoding="utf-8")), {"greeting": self.NOTE})
+
+    def test_a_reinstall_updates_its_own_zshrc_line_and_keeps_the_rest(self):
+        """The line is found by a comment holding a `·`, so a garbled read adds
+        a second one rather than updating the first."""
+        zshrc = self.home / ".zshrc"
+        sentinel = self.beacon._SHELL_SENTINEL
+        zshrc.write_text(f'# {self.NOTE}\nsource "/old/beacon.zsh"  {sentinel}\n', encoding="utf-8")
+        self._child("beacon._install_shell_source()\nanswer = None")
+        kept, source, *extra = zshrc.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(kept, f"# {self.NOTE}")
+        self.assertIn(str(REPO_ROOT / "shell" / "beacon.zsh"), source)
+        self.assertEqual(extra, [])
 
 
 class DropAnnouncedCR(BeaconTest):

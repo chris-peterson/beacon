@@ -21,6 +21,13 @@ The button a `done` session offers now follows the mode's note, and is labeled
 `/clear`, the command it runs. In the panel's bottom right corner it could land
 directly under `web →` and read as the second line of the same button.
 
+### Windows reads back what beacon saved
+
+On Windows, a mode's note or a task with an emoji, a dash, or an accented
+letter could come back garbled, or stop the command with a
+`UnicodeDecodeError`. beacon wrote its files as UTF-8 and read them in the
+system's own encoding. It now uses UTF-8 for both.
+
 ## 3.2.0
 
 ### A plain shell is a beacon session in any terminal
