@@ -401,14 +401,22 @@ export const register: Register = on => {
         <Text key={`rb-${i}`} backgroundColor={band} color={s.style.bold ? RIBBON_TEXT : RIBBON_HINT} bold={s.style.bold} italic={s.style.italic} wrap="truncate-end">{s.text}</Text>,
       ])] : []),
     ]
-    // The gap between the gutter and the target or note is two cells, as on the head row.
-    const hung = labels.map((label, i) => (
-      <Box key={`g-${i}`} flexDirection="row">
-        <Box width={gutter} flexShrink={0}><Text backgroundColor={band} color={RIBBON_TEXT} bold>{label}</Text></Box>
-        <Box minWidth={2} flexShrink={0} />
-        <Box flexDirection="row" flexShrink={1}>{noted[i] ?? []}</Box>
-      </Box>
-    ))
+    // STATUS-10: only in `done`, since a press throws the conversation away unasked: in any other mode it could land mid-task.
+    // It follows the note as the next step, away from the head row's buttons: docked under `web`, two chips of one ground fused into one block.
+    const clear = mode?.name === 'done' ? chipOf('clear', '/clear', CLEAR_HUE, () => void clearSession($)) : null
+    // The gap between the gutter and the target or note is two cells, as on the head row. The mode's label is the last, so its row takes the button.
+    const hung = labels.map((label, i) => {
+      const note = noted[i] ?? []
+      const button = i === labels.length - 1 ? clear : null
+      return (
+        <Box key={`g-${i}`} flexDirection="row">
+          <Box width={gutter} flexShrink={0}><Text backgroundColor={band} color={RIBBON_TEXT} bold>{label}</Text></Box>
+          <Box minWidth={2} flexShrink={0} />
+          <Box flexDirection="row" flexShrink={1}>{note}</Box>
+          {button ? [<Box key="clear-at" flexShrink={0} marginLeft={note.length > 0 ? 2 : 0}>{button}</Box>] : []}
+        </Box>
+      )
+    })
     // The status lines hang a short indent from the panel's edge rather than from the project's column, so a long project leaves the titles their width.
     // Two cells in, then two for the toggle on the tree's top line and blank on every other, so every line starts in one column.
     const listed = rest.map((segs, i) => (
@@ -418,16 +426,6 @@ export const register: Register = on => {
       </Box>
     ))
     const below = [...hung, ...listed]
-    // Only in `done`, since a press throws the conversation away unasked: in any other mode it could land mid-task.
-    // Docked at the end of the panel's last row, its bottom right, so it takes no row of its own; the line beside it truncates first.
-    if (mode?.name === 'done') {
-      below.push(
-        <Box key="last" flexDirection="row" justifyContent="space-between" gap={2}>
-          <Box flexShrink={1}>{below.pop() ?? []}</Box>
-          <Box flexShrink={0}>{chipOf('clear', 'clear', CLEAR_HUE, () => void clearSession($))}</Box>
-        </Box>,
-      )
-    }
 
     return (
       <Box flexDirection="column" paddingRight={5} marginTop={1}>

@@ -24,9 +24,9 @@ A mode you declare (`pause`, `release`, `done`) now turns the whole panel into o
 
 ![A releasing session's panel on a navy slab: "🚀 releasing" under the project beside "cutting v3.1.0: waiting on the canary", above a merged change request and the open one for the changelog.](images/statusline-release.png)
 
-**`done`**: the session is finished and ready to hand off. Its slab is the dimmest, so a finished session reads as lights out, and a `clear` button in its bottom right corner runs `/clear`.
+**`done`**: the session is finished and ready to hand off. Its slab is the dimmest, so a finished session reads as lights out, and a `/clear` button after the note readies the pane for the next piece of work.
 
-![A finished session's panel on a near-black slab: "🏁 done" under the project beside "handed off to on-call", above what the session merged and released, with a clear button in the bottom right corner.](images/statusline-done.png)
+![A finished session's panel on a near-black slab: "🏁 done" under the project beside "handed off to on-call" and a /clear button, above what the session merged and released.](images/statusline-done.png)
 
 **`retro`**: writing up what happened. A retro runs long, so it has no slab: its note takes the first status line, led by its glyph, and the glyph also leads the top row, as it leads the tab.
 

@@ -183,7 +183,7 @@ BRANCH_HUE = {"default": "#8d98c4", "clean": "#8be9fd"}
 WEB_HUE = "#8be9fd"
 CODE_HUE = "#ff79c6"
 BUTTONS = (("code .", CODE_HUE), ("web →", WEB_HUE))
-CLEAR_BUTTON = ("clear", RIBBON_TEXT)
+CLEAR_BUTTON = ("/clear", RIBBON_TEXT)
 GAP = 2
 
 
@@ -199,7 +199,7 @@ def lift(hexstr: str, by: float = 0.18) -> str:
 
 
 def offers_clear(mode: dict | None) -> bool:
-    """Whether the panel draws `clear` at the end of its last row (STATUS-10)."""
+    """Whether the panel draws `/clear` after the mode's note (STATUS-10)."""
     return bool(mode and mode["name"] == "done")
 
 
@@ -258,10 +258,9 @@ def panel_ansi(head: dict | None, mode: dict | None, lines: str) -> str:
             content = hint + content.replace("\033[1m", "\033[1m" + fg).replace("\033[22m", "\033[22m" + hint)
         gutter = f"{fg}\033[1m{label}\033[22m" + " " * (g["gutter"] - cells(label))
         line = f"{gutter}{sep}{content}\033[0m"
-        if offers_clear(mode) and i == len(g["rows"]) - 1:
+        if offers_clear(mode) and i == 0:
             text, hue = CLEAR_BUTTON
-            button = f"{chip}\033[38;2;{_rgb(hue)}m {text} \033[0m"
-            line += " " * (width - cells(_SGR_RE.sub("", line)) - cells(_SGR_RE.sub("", button))) + button
+            line += f"{bg}{sep}{chip}\033[38;2;{_rgb(hue)}m {text} \033[0m"
         out.append(row(line))
     edge = row("") if g["band"] else ""
     return edge + "".join(out) + edge
@@ -299,9 +298,9 @@ def panel_html(head: dict | None, mode: dict | None, lines: str) -> str:
     for i, (label, content) in enumerate(g["rows"]):
         body = note_html(content) if i == 0 and band and mode["note_line"] else ansi_to_html(content)
         button = ""
-        if offers_clear(mode) and i == len(g["rows"]) - 1:
+        if offers_clear(mode) and i == 0:
             text, hue = CLEAR_BUTTON
-            button = f'<span class="chip" style="margin-left:auto;background:{chip};color:{hue}"> {text} </span>'
+            button = f'<span class="chip" style="background:{chip};color:{hue}"> {text} </span>'
         rows.append(f'<div class="row"><b class="gutter" style="width:{g["gutter"]}ch;color:{RIBBON_TEXT}">'
                     f'{html.escape(label)}</b><span>{body}</span>{button}</div>')
     style = f' style="background:{band}"' if band else ""

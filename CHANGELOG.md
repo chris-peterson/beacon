@@ -15,6 +15,12 @@ Links belong to the session they're set in: no other session shows them, and a
 new session in the pane, or a `/clear`, starts with none. A session holds up to
 four.
 
+### `/clear` sits beside the note that says you're done
+
+The button a `done` session offers now follows the mode's note, and is labeled
+`/clear`, the command it runs. In the panel's bottom right corner it could land
+directly under `web →` and read as the second line of the same button.
+
 ## 3.2.0
 
 ### A plain shell is a beacon session in any terminal

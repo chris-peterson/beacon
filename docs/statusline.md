@@ -34,7 +34,7 @@ Two buttons sit at the end of the row, named for what they open:
 | `code .` (or your editor's name) | the session's directory in your editor |
 | `web →` | the repo's project page |
 
-Once the session is [`done`](/whats-new?id=modes-show-in-the-panel), a third button, `clear`, sits in the panel's bottom right corner. It runs `/clear`, so one press readies the pane for the next piece of work. It discards the conversation without asking, which is why it shows in no other mode. A published release moves the session to `done` by itself; `beacon done` does it by hand, and `beacon resume` takes it back.
+Once the session is [`done`](/whats-new?id=modes-show-in-the-panel), a third button, `/clear`, follows the mode's note. It runs Claude Code's `/clear`, so one press readies the pane for the next piece of work. It discards the conversation without asking, which is why it shows in no other mode. A published release moves the session to `done` by itself; `beacon done` does it by hand, and `beacon resume` takes it back.
 
 The buttons can sit beside [links of your own](#your-own-links), set for this session alone.
 

@@ -256,8 +256,8 @@ describe('status panel', () => {
     expect(world.toasts).toEqual([])
   })
 
-  test('STATUS-10: a finished session offers clear in the panel\'s bottom right corner, and a press runs /clear unasked', async ($, on) => {
-    const world = worldOf(on, { head: DONE })
+  test('STATUS-10: a finished session offers /clear beside the mode\'s note, and a press runs it unasked', async ($, on) => {
+    const world = worldOf(on, { head: JSON.stringify({ ...JSON.parse(DONE), mode: { ...JSON.parse(DONE).mode, note: 'safe to exit', note_line: 'safe to exit' } }) })
     const typed: string[] = []
     on('command.run', ($, e) => {
       typed.push(`/${e.command} ${e.args}`.trim())
@@ -266,21 +266,22 @@ describe('status panel', () => {
     await started($)
     const drawn = await $.ui.render(BAND)
     const text = textOf(drawn)
-    // The last thing drawn, on the last status line's row, which keeps its indent.
-    expect(text.endsWith('Fix the widget clear ')).toBe(true)
+    // Straight after the note, ahead of the status lines, which it leaves alone.
+    expect(text).toContain('🏁 donesafe to exit /clear ')
+    expect(text.endsWith('Fix the widget')).toBe(true)
     expect(indentsOf(drawn)).toEqual([2])
     // The chip is the done band lifted, and its text the ribbon's.
-    expect(propsOf(drawn, ' clear ')).toMatchObject({ color: '#f8f8f2', backgroundColor: '#3d3c41' })
+    expect(propsOf(drawn, ' /clear ')).toMatchObject({ color: '#f8f8f2', backgroundColor: '#3d3c41' })
     const ui = await $.ui.mount({ ...BAND, plugin: 'beacon' })
     await ui.press({ key: 'clear' })
     expect(typed).toEqual(['/clear'])
     expect(world.toasts).toEqual([])
   })
 
-  test('STATUS-10: with no status lines, clear shares the mode label\'s row', async ($, on) => {
+  test('STATUS-10: with no note, /clear follows the mode\'s label', async ($, on) => {
     worldOf(on, { head: DONE, statusline: '' })
     await started($)
-    expect(textOf(await $.ui.render(BAND)).endsWith('🏁 done clear ')).toBe(true)
+    expect(textOf(await $.ui.render(BAND)).endsWith('🏁 done /clear ')).toBe(true)
   })
 
   test('STATUS-10: clear needs no directory, so it shows without the other two', async ($, on) => {
@@ -288,7 +289,7 @@ describe('status panel', () => {
     await started($)
     const ui = await $.ui.mount({ ...BAND, plugin: 'beacon' })
     expect(await ui.find({ key: 'code' })).toBeUndefined()
-    expect((await ui.find({ key: 'clear' }))?.text).toContain('clear')
+    expect((await ui.find({ key: 'clear' }))?.text).toContain('/clear')
   })
 
   for (const [name, head] of [
